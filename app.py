@@ -807,7 +807,7 @@ if st.session_state.active_page == "stats":
             )
         )
 
-        _, chart_col, _ = st.columns([0.25, 0.50, 0.25])  # <-- [0.15, 0.70, 0.15] = 70% width centered
+        _, chart_col, _ = st.columns([0.20, 0.60, 0.20])  # <-- [0.15, 0.70, 0.15] = 70% width centered
         with chart_col:
             st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
 
