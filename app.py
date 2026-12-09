@@ -8,6 +8,17 @@ import streamlit as st
 from scipy.stats import norm, nbinom
 
 st.set_page_config(page_title="NBA Monte Carlo Engine", page_icon="🏀", layout="wide")
+
+# Initialize page state for bottom-bar page switching
+if "active_page" not in st.session_state:
+    st.session_state.active_page = "stats"
+
+def go_to_news():
+    st.session_state.active_page = "news"
+
+def go_to_stats():
+    st.session_state.active_page = "stats"
+
 st.title("🏀 NBA Monte Carlo Player Simulation Engine")
 
 # ==========================================
@@ -47,7 +58,6 @@ def load_nba_data():
     hist["GAME_DT"] = pd.to_datetime(hist["game_date"])
     hist = hist.sort_values(["athlete_display_name", "GAME_DT"]).reset_index(drop=True)
 
-    # Calculate True NBA Usage Rate (USG%) per game using team totals
     team_game_totals = hist.groupby(["game_id", "team_abbreviation"], as_index=False).agg(
         TM_MIN=("MIN_NUM", "sum"),
         TM_FGA=("FGA", "sum"),
@@ -199,7 +209,6 @@ def get_live_injuries_and_news():
     injuries_by_team = {}
     news_items = []
 
-    # 1. Live ESPN League-Wide Injury Report
     try:
         inj_url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
         inj_data = requests.get(inj_url, timeout=6).json()
@@ -228,7 +237,6 @@ def get_live_injuries_and_news():
     except Exception:
         pass
 
-    # 2. Live ESPN NBA News Feed
     try:
         news_url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/news?limit=40"
         news_data = requests.get(news_url, timeout=6).json()
@@ -283,7 +291,6 @@ chart_window = st.sidebar.selectbox("Game Log Window (L5–Season)", ["L5", "L10
 p_team = reg_df[reg_df["athlete_display_name"] == player_name]["team_abbreviation"].iloc[-1]
 teammates = sorted(reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] != player_name)]["athlete_display_name"].unique())
 
-# Auto-detect OUT teammates from ESPN live injury report
 team_injuries = injuries_map.get(p_team, [])
 auto_out_teammates = [
     inj["name"] for inj in team_injuries
@@ -360,7 +367,6 @@ else:
             loc_pra_m = (sub_loc["PRA"] / sub_loc["MIN_NUM"]).mean()
             loc_mult = float(np.clip(loc_pra_m / max(all_pra_m, 0.05), 0.95, 1.05))
 
-# True Usage Rate & Shot Profile Metrics
 szn_usg = float(player_df["USG_PCT"].mean())
 l10_usg = float(player_df["USG_PCT"].tail(10).mean())
 szn_ts = float(player_df["TS_PCT"].mean())
@@ -368,7 +374,6 @@ total_fga = max(float(player_df["FGA"].sum()), 1.0)
 fg3_share = (float(player_df["FG3A"].sum()) / total_fga) * 100.0
 fg2_share = 100.0 - fg3_share
 
-# On/Off Minutes & Usage Impact for each OUT Teammate
 core_stats = ["PTS", "REB", "AST", "FG3M", "TOV", "BLK", "STL", "FGA", "FG3A"]
 on_off_notes = []
 impact_breakdown_rows = []
@@ -411,7 +416,6 @@ for tm_full in injured_teammates:
                 "PTS/36 Impact": "0.0"
             })
 
-# Minutes Restriction Detection (Injury notes OR recent return from multi-game absence)
 player_own_inj = next((inj for inj in team_injuries if inj["name"] == player_name), None)
 restriction_flag = False
 restriction_reason = ""
@@ -426,7 +430,6 @@ if player_own_inj:
     elif player_own_inj["status"].lower() in ["questionable", "day-to-day", "probable"]:
         restriction_reason = f"Listed {player_own_inj['status']}: {player_own_inj['comment']}"
 
-# Also check if player recently returned from a >= 10 day gap with lower minutes in last 1-2 games
 if not restriction_flag and len(player_df) >= 5:
     recent_dates = player_df["GAME_DT"].tail(3).values
     if len(recent_dates) >= 2:
@@ -518,53 +521,221 @@ p_sims = all_sims[stat_category]
 above_prob = np.mean(p_sims > benchmark_value) * 100.0
 below_prob = np.mean(p_sims < benchmark_value) * 100.0
 
-# ==========================================
-# 4. DISPLAY DASHBOARD & KPI CARDS
-# ==========================================
+# Shared Header & Next Scheduled Game Banner
 matchup_display = game_info["matchup"] if override_opponent == "AUTO" else f"{p_team} vs {o_clean} (Override)"
 date_display = game_info["date_label"] if override_opponent == "AUTO" else f"Manual Matchup ({game_info['date_label']})"
 
 st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
 st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Spread: **{expected_margin:+.1f}**  |  Total: **{expected_total:.1f}**")
 
-if restriction_flag:
-    st.warning(f"⚠️ **Minutes Restriction Alert:** {restriction_reason} (Auto-adjusted {restriction_min_adj:+.1f} min)")
-elif restriction_reason:
-    st.warning(f"🩹 **Player Injury Status:** {restriction_reason}")
+# ==========================================
+# PAGE 1: STATS, PROJECTIONS & GRAPHS
+# ==========================================
+if st.session_state.active_page == "stats":
+    if restriction_flag:
+        st.warning(f"⚠️ **Minutes Restriction Alert:** {restriction_reason} (Auto-adjusted {restriction_min_adj:+.1f} min)")
+    elif restriction_reason:
+        st.warning(f"🩹 **Player Injury Status:** {restriction_reason}")
 
-c1, c2, c3, c4, c5 = st.columns(5)
-c1.metric(f"Projected {stat_category}", f"{np.mean(p_sims):.2f}", f"Median: {int(np.median(p_sims))}")
-c2.metric(f"Sim Above {benchmark_value}", f"{above_prob:.1f}%")
-c3.metric(f"Sim Below {benchmark_value}", f"{below_prob:.1f}%")
-c4.metric("Projected Minutes", f"{projected_minutes:.1f}", f"{combined_min_delta + restriction_min_adj:+.1f} adj")
-c5.metric("Projected USG%", f"{projected_usg:.1f}%", f"Szn: {szn_usg:.1f}% ({combined_usg_delta:+.1f}%)")
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric(f"Projected {stat_category}", f"{np.mean(p_sims):.2f}", f"Median: {int(np.median(p_sims))}")
+    c2.metric(f"Sim Above {benchmark_value}", f"{above_prob:.1f}%")
+    c3.metric(f"Sim Below {benchmark_value}", f"{below_prob:.1f}%")
+    c4.metric("Projected Minutes", f"{projected_minutes:.1f}", f"{combined_min_delta + restriction_min_adj:+.1f} adj")
+    c5.metric("Projected USG%", f"{projected_usg:.1f}%", f"Szn: {szn_usg:.1f}% ({combined_usg_delta:+.1f}%)")
 
-st.caption(
-    f"Shot Split: {fg2_share:.0f}% 2PA / {fg3_share:.0f}% 3PA (TS%: {szn_ts:.1f}%) | "
-    f"Pace: {expected_game_pace:.1f} | Implied Team Pts: {implied_team_pts:.1f} | B2B: {is_b2b} | "
-    f"Opp Def Rank: #{int(o_row['DEF_RANK'])} | Positional DvP ({p_arch}): PTS {dvp_m['PTS']:.2f}x, REB {dvp_m['REB']:.2f}x, AST {dvp_m['AST']:.2f}x"
-)
+    st.caption(
+        f"Shot Split: {fg2_share:.0f}% 2PA / {fg3_share:.0f}% 3PA (TS%: {szn_ts:.1f}%) | "
+        f"Pace: {expected_game_pace:.1f} | Implied Team Pts: {implied_team_pts:.1f} | B2B: {is_b2b} | "
+        f"Opp Def Rank: #{int(o_row['DEF_RANK'])} | Positional DvP ({p_arch}): PTS {dvp_m['PTS']:.2f}x, REB {dvp_m['REB']:.2f}x, AST {dvp_m['AST']:.2f}x"
+    )
+
+    col_left, col_right = st.columns([1.2, 1])
+
+    table_specs = [
+        ("Points", "PTS"), ("Rebounds", "REB"), ("Assists", "AST"),
+        ("PRA", "PRA"), ("Reb + Ast", "RA"), ("3-Pointers Made", "FG3M"),
+        ("Turnovers", "TOV"), ("Blocks", "BLK"), ("Steals", "STL"),
+        ("FG Attempted", "FGA"), ("3PT Attempted", "FG3A")
+    ]
+
+    with col_left:
+        st.markdown("### 📊 Stat Projections")
+        rows = []
+        for p_lbl, stat_key in table_specs:
+            sims = all_sims[p_lbl]
+            p25, p50, p75 = np.percentile(sims, [25, 50, 75])
+            s_map = player_df[stat_key] / player_df["MIN_NUM"]
+            rows.append({
+                "Stat": p_lbl,
+                "Szn/Min": round(float(s_map.mean()), 3),
+                "EWMA/Min": round(float(s_map.ewm(span=12, adjust=False).mean().iloc[-1]), 3),
+                "Proj Mean": round(float(np.mean(sims)), 2),
+                "Median": int(p50),
+                "25%-75%": f"{int(p25)} - {int(p75)}"
+            })
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+    with col_right:
+        st.markdown(f"### 📈 {stat_category} Sim Distribution")
+        fig, ax = plt.subplots(figsize=(7, 4.4))
+        bins = np.arange(int(p_sims.min()), int(p_sims.max()) + 2) - 0.5
+        ax.hist(p_sims, bins=bins, color="#38bdf8", edgecolor="#0f172a", alpha=0.85, density=True)
+        ax.axvline(benchmark_value, color="#ef4444", linestyle="dashed", linewidth=2, label=f"Line ({benchmark_value})")
+        ax.axvline(np.mean(p_sims), color="#22c55e", linestyle="solid", linewidth=2, label=f"Mean ({np.mean(p_sims):.2f})")
+        ax.set_ylabel("Probability")
+        ax.legend()
+        st.pyplot(fig)
+
+    stat_col_map = dict(table_specs)
+    target_col = stat_col_map[stat_category]
+    p_hist = hist_df[hist_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
+
+    norm_map = {"SAS": "SA", "SA": "SA", "GSW": "GS", "GS": "GS", "NYK": "NY", "NY": "NY", "NOP": "NO", "NO": "NO", "UTA": "UTAH", "UTAH": "UTAH", "WAS": "WSH", "WSH": "WSH"}
+    target_opp = norm_map.get(o_clean, o_clean)
+
+    game_teams = hist_df[["game_id", "team_abbreviation"]].drop_duplicates()
+    opp_lookup = game_teams.merge(game_teams, on="game_id")
+    opp_lookup = opp_lookup[opp_lookup["team_abbreviation_x"] != opp_lookup["team_abbreviation_y"]].rename(
+        columns={"team_abbreviation_x": "team_abbreviation", "team_abbreviation_y": "DERIVED_OPP"}
+    )
+    p_hist = p_hist.merge(opp_lookup, on=["game_id", "team_abbreviation"], how="left")
+    p_hist["OPP_NORM"] = p_hist["DERIVED_OPP"].map(lambda x: norm_map.get(x, x))
+    p_h2h = p_hist[p_hist["OPP_NORM"] == target_opp].copy()
+    p_szn_27 = p_hist[p_hist["season"] == 2027].copy()
+
+    window_map = {
+        "L5": p_szn_27.tail(5),
+        "L10": p_szn_27.tail(10),
+        "L20": p_szn_27.tail(20),
+        "2026-27 Season": p_szn_27,
+        "H2H vs Opp": p_h2h
+    }
+    chart_df = window_map[chart_window].copy()
+
+    st.markdown(f"### 🎯 Historical Prop Log — {chart_window} ({stat_category} vs {benchmark_value})")
+
+    if not chart_df.empty:
+        vals = chart_df[target_col].values
+        above_cnt = int((vals > benchmark_value).sum())
+        below_cnt = int((vals < benchmark_value).sum())
+        push_cnt = int((vals == benchmark_value).sum())
+        total_gp = len(vals)
+        hit_pct = (above_cnt / total_gp) * 100.0
+        win_avg = float(np.mean(vals))
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric(f"{chart_window} Hit Rate", f"{hit_pct:.1f}%", f"{above_cnt} of {total_gp} Games")
+        m2.metric(f"{chart_window} Average", f"{win_avg:.1f}", f"{win_avg - benchmark_value:+.1f} vs Line")
+        m3.metric("Overs / Unders", f"{above_cnt}W - {below_cnt}L", f"Pushes: {push_cnt}")
+        m4.metric("Avg Minutes", f"{chart_df['MIN_NUM'].mean():.1f} min")
+
+        fig_bar, ax_bar = plt.subplots(figsize=(11, 3.6))
+        fig_bar.patch.set_facecolor("#0e1117")
+        ax_bar.set_facecolor("#0e1117")
+
+        colors = ["#22c55e" if v > benchmark_value else ("#94a3b8" if v == benchmark_value else "#ef4444") for v in vals]
+        x_labels = [
+            f"{dt.strftime('%m/%d')}\nvs {opp if pd.notna(opp) else ''}"
+            for dt, opp in zip(chart_df["GAME_DT"], chart_df["DERIVED_OPP"])
+        ]
+        x_pos = np.arange(total_gp)
+        bars = ax_bar.bar(x_pos, vals, color=colors, width=0.62, edgecolor="#1e293b", zorder=3)
+
+        ax_bar.axhline(benchmark_value, color="#f8fafc", linestyle="--", linewidth=1.8, zorder=4, label=f"Line: {benchmark_value}")
+        ax_bar.grid(axis="y", color="#1e293b", linestyle="-", linewidth=0.7, zorder=0)
+
+        top_val = max(max(vals), benchmark_value, 1.0)
+        for bar, v in zip(bars, vals):
+            ax_bar.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                bar.get_height() + top_val * 0.025,
+                f"{int(v)}",
+                ha="center", va="bottom", color="#f8fafc", fontsize=8.5 if total_gp <= 25 else 6.5, fontweight="bold"
+            )
+
+        ax_bar.set_xticks(x_pos)
+        ax_bar.set_xticklabels(x_labels, color="#cbd5e1", fontsize=8 if total_gp <= 15 else 6.5, rotation=0 if total_gp <= 12 else 45)
+        ax_bar.tick_params(axis="y", colors="#cbd5e1")
+        ax_bar.set_ylim(0, top_val * 1.18)
+        for spine in ["top", "right"]:
+            ax_bar.spines[spine].set_visible(False)
+        for spine in ["bottom", "left"]:
+            ax_bar.spines[spine].set_color("#334155")
+
+        ax_bar.legend(loc="upper right", facecolor="#1e293b", edgecolor="#334155", labelcolor="#f8fafc")
+        st.pyplot(fig_bar)
+    else:
+        st.info(f"No games found for {player_name} in window '{chart_window}'.")
+
+    def calc_hit_stats(df_sub, label):
+        if df_sub.empty:
+            return {"Split": label, "Games": 0, "Above": 0, "Below": 0, "Push": 0, "Above %": "0.0%"}
+        vals_s = df_sub[target_col]
+        a_cnt = int((vals_s > benchmark_value).sum())
+        b_cnt = int((vals_s < benchmark_value).sum())
+        p_cnt = int((vals_s == benchmark_value).sum())
+        return {"Split": label, "Games": len(vals_s), "Above": a_cnt, "Below": b_cnt, "Push": p_cnt, "Above %": f"{(a_cnt / len(vals_s)) * 100.0:.1f}%"}
+
+    hit_df = pd.DataFrame([
+        calc_hit_stats(p_szn_27.tail(5), "Last 5 Games (L5)"),
+        calc_hit_stats(p_szn_27.tail(10), "Last 10 Games (L10)"),
+        calc_hit_stats(p_szn_27.tail(20), "Last 20 Games (L20)"),
+        calc_hit_stats(p_szn_27, "2026-27 Season"),
+        calc_hit_stats(p_h2h, f"vs {o_clean} (2025-27)")
+    ])
+    st.dataframe(hit_df, use_container_width=True, hide_index=True)
+
+    # Bottom Navigation Icon/Button below the graph & split table
+    st.markdown("---")
+    nav_col1, nav_col2, nav_col3 = st.columns([1, 2, 1])
+    with nav_col2:
+        inj_badge = f" ({len(team_injuries)} {p_team} Listed)" if team_injuries else ""
+        st.button(
+            f"📰 Live News, Injury Report & Impact Summary{inj_badge}  ➔",
+            on_click=go_to_news,
+            use_container_width=True,
+            type="primary"
+        )
 
 # ==========================================
-# 5. DEDICATED NEWS, INJURIES & IMPACT PANEL
+# PAGE 2: DEDICATED NEWS, INJURIES & IMPACT PAGE
 # ==========================================
-with st.expander("📰 Live News, Injury Report & Player Impact Summary", expanded=True):
+elif st.session_state.active_page == "news":
+    st.button("⬅️  📊 Back to Stats & Projections", on_click=go_to_stats)
+    st.markdown(f"## 📰 Live News, Injury Report & Impact Summary — {player_name}")
+
+    if restriction_flag:
+        st.warning(f"⚠️ **Minutes Restriction Alert:** {restriction_reason} (Auto-adjusted {restriction_min_adj:+.1f} min)")
+    elif restriction_reason:
+        st.warning(f"🩹 **Player Injury Status:** {restriction_reason}")
+
+    # Quick Impact KPIs for the selected player
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Projected Minutes", f"{projected_minutes:.1f} min", f"{combined_min_delta + restriction_min_adj:+.1f} min impact")
+    k2.metric("Projected USG%", f"{projected_usg:.1f}%", f"{combined_usg_delta:+.1f}% from OUTs")
+    k3.metric("Active OUT Teammates", f"{len(injured_teammates)}")
+    k4.metric("Opponent Listed Injuries", f"{len(injuries_map.get(o_clean, []))}")
+
+    st.markdown("---")
     imp_col1, imp_col2 = st.columns([1.15, 1])
 
     with imp_col1:
-        st.markdown(f"#### 🏥 {p_team} Injury Report & Impact on {player_name}")
+        st.markdown(f"### 🏥 {p_team} Injury Report & Impact on {player_name}")
         if impact_breakdown_rows:
+            st.markdown("**Historical On/Off Impact Breakdown (When Teammate is OUT):**")
             st.dataframe(pd.DataFrame(impact_breakdown_rows), use_container_width=True, hide_index=True)
         else:
-            st.write(f"No active `OUT` teammates impacting {player_name}'s rotation right now.")
+            st.info(f"No active `OUT` teammates impacting {player_name}'s rotation right now.")
 
+        st.markdown(f"**Official {p_team} Injury List:**")
         if team_injuries:
             inj_summary_rows = [
                 {
                     "Player": i["name"],
                     "Status": i["status"],
                     "Injury": i["type"] or "—",
-                    "Note": i["comment"][:85] + ("..." if len(i["comment"]) > 85 else "")
+                    "Note": i["comment"]
                 }
                 for i in team_injuries
             ]
@@ -573,166 +744,43 @@ with st.expander("📰 Live News, Injury Report & Player Impact Summary", expand
             st.caption(f"No players currently listed on {p_team}'s official ESPN injury report.")
 
     with imp_col2:
-        st.markdown(f"#### 🗞️ Live News & {o_clean} Opponent Status")
+        st.markdown(f"### 🗞️ Live News & {o_clean} Opponent Status")
         opp_injuries = injuries_map.get(o_clean, [])
         if opp_injuries:
-            opp_str = ", ".join([f"**{i['name']}** ({i['status']})" for i in opp_injuries[:6]])
-            st.markdown(f"**{o_clean} Injury Report:** {opp_str}")
+            opp_rows = [
+                {
+                    "Opponent Player": i["name"],
+                    "Status": i["status"],
+                    "Injury": i["type"] or "—",
+                    "Note": i["comment"]
+                }
+                for i in opp_injuries
+            ]
+            st.dataframe(pd.DataFrame(opp_rows), use_container_width=True, hide_index=True)
         else:
-            st.markdown(f"**{o_clean} Injury Report:** Clean / None listed")
+            st.info(f"{o_clean} Injury Report: Clean / None listed")
 
         st.markdown("---")
+        st.markdown(f"### 📡 Latest Headlines ({player_name}, {p_team}, {o_clean})")
         relevant_news = [
             n for n in live_news
             if (player_name in n["tags"]) or (p_team in n["tags"]) or (o_clean in n["tags"])
             or (player_name.lower() in n["headline"].lower())
         ]
         if relevant_news:
-            for item in relevant_news[:4]:
+            for item in relevant_news[:6]:
                 st.markdown(f"**• {item['headline']}**")
                 if item["description"]:
                     st.caption(item["description"])
         else:
             st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
 
-# ==========================================
-# 6. MAIN PROJECTION TABLE & MONTE CARLO CHART
-# ==========================================
-col_left, col_right = st.columns([1.2, 1])
-
-table_specs = [
-    ("Points", "PTS"), ("Rebounds", "REB"), ("Assists", "AST"),
-    ("PRA", "PRA"), ("Reb + Ast", "RA"), ("3-Pointers Made", "FG3M"),
-    ("Turnovers", "TOV"), ("Blocks", "BLK"), ("Steals", "STL"),
-    ("FG Attempted", "FGA"), ("3PT Attempted", "FG3A")
-]
-
-with col_left:
-    st.markdown("### 📊 Stat Projections")
-    rows = []
-    for p_lbl, stat_key in table_specs:
-        sims = all_sims[p_lbl]
-        p25, p50, p75 = np.percentile(sims, [25, 50, 75])
-        s_map = player_df[stat_key] / player_df["MIN_NUM"]
-        rows.append({
-            "Stat": p_lbl,
-            "Szn/Min": round(float(s_map.mean()), 3),
-            "EWMA/Min": round(float(s_map.ewm(span=12, adjust=False).mean().iloc[-1]), 3),
-            "Proj Mean": round(float(np.mean(sims)), 2),
-            "Median": int(p50),
-            "25%-75%": f"{int(p25)} - {int(p75)}"
-        })
-    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-
-with col_right:
-    st.markdown(f"### 📈 {stat_category} Sim Distribution")
-    fig, ax = plt.subplots(figsize=(7, 4.4))
-    bins = np.arange(int(p_sims.min()), int(p_sims.max()) + 2) - 0.5
-    ax.hist(p_sims, bins=bins, color="#38bdf8", edgecolor="#0f172a", alpha=0.85, density=True)
-    ax.axvline(benchmark_value, color="#ef4444", linestyle="dashed", linewidth=2, label=f"Line ({benchmark_value})")
-    ax.axvline(np.mean(p_sims), color="#22c55e", linestyle="solid", linewidth=2, label=f"Mean ({np.mean(p_sims):.2f})")
-    ax.set_ylabel("Probability")
-    ax.legend()
-    st.pyplot(fig)
-
-# ==========================================
-# 7. OUTLIER-STYLE HISTORICAL BAR CHART & HIT RATES
-# ==========================================
-stat_col_map = dict(table_specs)
-target_col = stat_col_map[stat_category]
-p_hist = hist_df[hist_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
-
-norm_map = {"SAS": "SA", "SA": "SA", "GSW": "GS", "GS": "GS", "NYK": "NY", "NY": "NY", "NOP": "NO", "NO": "NO", "UTA": "UTAH", "UTAH": "UTAH", "WAS": "WSH", "WSH": "WSH"}
-target_opp = norm_map.get(o_clean, o_clean)
-
-game_teams = hist_df[["game_id", "team_abbreviation"]].drop_duplicates()
-opp_lookup = game_teams.merge(game_teams, on="game_id")
-opp_lookup = opp_lookup[opp_lookup["team_abbreviation_x"] != opp_lookup["team_abbreviation_y"]].rename(
-    columns={"team_abbreviation_x": "team_abbreviation", "team_abbreviation_y": "DERIVED_OPP"}
-)
-p_hist = p_hist.merge(opp_lookup, on=["game_id", "team_abbreviation"], how="left")
-p_hist["OPP_NORM"] = p_hist["DERIVED_OPP"].map(lambda x: norm_map.get(x, x))
-p_h2h = p_hist[p_hist["OPP_NORM"] == target_opp].copy()
-p_szn_27 = p_hist[p_hist["season"] == 2027].copy()
-
-window_map = {
-    "L5": p_szn_27.tail(5),
-    "L10": p_szn_27.tail(10),
-    "L20": p_szn_27.tail(20),
-    "2026-27 Season": p_szn_27,
-    "H2H vs Opp": p_h2h
-}
-chart_df = window_map[chart_window].copy()
-
-st.markdown(f"### 🎯 Historical Prop Log — {chart_window} ({stat_category} vs {benchmark_value})")
-
-if not chart_df.empty:
-    vals = chart_df[target_col].values
-    above_cnt = int((vals > benchmark_value).sum())
-    below_cnt = int((vals < benchmark_value).sum())
-    push_cnt = int((vals == benchmark_value).sum())
-    total_gp = len(vals)
-    hit_pct = (above_cnt / total_gp) * 100.0
-    win_avg = float(np.mean(vals))
-
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric(f"{chart_window} Hit Rate", f"{hit_pct:.1f}%", f"{above_cnt} of {total_gp} Games")
-    m2.metric(f"{chart_window} Average", f"{win_avg:.1f}", f"{win_avg - benchmark_value:+.1f} vs Line")
-    m3.metric("Overs / Unders", f"{above_cnt}W - {below_cnt}L", f"Pushes: {push_cnt}")
-    m4.metric("Avg Minutes", f"{chart_df['MIN_NUM'].mean():.1f} min")
-
-    fig_bar, ax_bar = plt.subplots(figsize=(11, 3.6))
-    fig_bar.patch.set_facecolor("#0e1117")
-    ax_bar.set_facecolor("#0e1117")
-
-    colors = ["#22c55e" if v > benchmark_value else ("#94a3b8" if v == benchmark_value else "#ef4444") for v in vals]
-    x_labels = [
-        f"{dt.strftime('%m/%d')}\nvs {opp if pd.notna(opp) else ''}"
-        for dt, opp in zip(chart_df["GAME_DT"], chart_df["DERIVED_OPP"])
-    ]
-    x_pos = np.arange(total_gp)
-    bars = ax_bar.bar(x_pos, vals, color=colors, width=0.62, edgecolor="#1e293b", zorder=3)
-
-    ax_bar.axhline(benchmark_value, color="#f8fafc", linestyle="--", linewidth=1.8, zorder=4, label=f"Line: {benchmark_value}")
-    ax_bar.grid(axis="y", color="#1e293b", linestyle="-", linewidth=0.7, zorder=0)
-
-    top_val = max(max(vals), benchmark_value, 1.0)
-    for bar, v in zip(bars, vals):
-        ax_bar.text(
-            bar.get_x() + bar.get_width() / 2.0,
-            bar.get_height() + top_val * 0.025,
-            f"{int(v)}",
-            ha="center", va="bottom", color="#f8fafc", fontsize=8.5 if total_gp <= 25 else 6.5, fontweight="bold"
+    st.markdown("---")
+    nav_b1, nav_b2, nav_b3 = st.columns([1, 2, 1])
+    with nav_b2:
+        st.button(
+            "⬅️  📊 Return to Stats & Projections",
+            on_click=go_to_stats,
+            use_container_width=True,
+            type="primary"
         )
-
-    ax_bar.set_xticks(x_pos)
-    ax_bar.set_xticklabels(x_labels, color="#cbd5e1", fontsize=8 if total_gp <= 15 else 6.5, rotation=0 if total_gp <= 12 else 45)
-    ax_bar.tick_params(axis="y", colors="#cbd5e1")
-    ax_bar.set_ylim(0, top_val * 1.18)
-    for spine in ["top", "right"]:
-        ax_bar.spines[spine].set_visible(False)
-    for spine in ["bottom", "left"]:
-        ax_bar.spines[spine].set_color("#334155")
-
-    ax_bar.legend(loc="upper right", facecolor="#1e293b", edgecolor="#334155", labelcolor="#f8fafc")
-    st.pyplot(fig_bar)
-else:
-    st.info(f"No games found for {player_name} in window '{chart_window}'.")
-
-def calc_hit_stats(df_sub, label):
-    if df_sub.empty:
-        return {"Split": label, "Games": 0, "Above": 0, "Below": 0, "Push": 0, "Above %": "0.0%"}
-    vals_s = df_sub[target_col]
-    a_cnt = int((vals_s > benchmark_value).sum())
-    b_cnt = int((vals_s < benchmark_value).sum())
-    p_cnt = int((vals_s == benchmark_value).sum())
-    return {"Split": label, "Games": len(vals_s), "Above": a_cnt, "Below": b_cnt, "Push": p_cnt, "Above %": f"{(a_cnt / len(vals_s)) * 100.0:.1f}%"}
-
-hit_df = pd.DataFrame([
-    calc_hit_stats(p_szn_27.tail(5), "Last 5 Games (L5)"),
-    calc_hit_stats(p_szn_27.tail(10), "Last 10 Games (L10)"),
-    calc_hit_stats(p_szn_27.tail(20), "Last 20 Games (L20)"),
-    calc_hit_stats(p_szn_27, "2026-27 Season"),
-    calc_hit_stats(p_h2h, f"vs {o_clean} (2025-27)")
-])
-st.dataframe(hit_df, use_container_width=True, hide_index=True)
