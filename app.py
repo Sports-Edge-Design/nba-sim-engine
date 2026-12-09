@@ -9,19 +9,19 @@ from scipy.stats import norm, nbinom
 
 st.set_page_config(page_title="NBA Monte Carlo Engine", page_icon="🏀", layout="wide")
 
-# Responsive styling: fills laptop screens cleanly (up to 960px) while scaling down naturally on mobile
+# Balanced full-width laptop & mobile responsive styling
 st.markdown(
     """
     <style>
     .block-container {
-        max-width: 960px !important;
-        width: 95% !important;
+        max-width: 1220px !important;
+        width: 96% !important;
         margin: 0 auto !important;
-        padding-top: 1.75rem !important;
+        padding-top: 1.5rem !important;
         padding-bottom: 3rem !important;
     }
     div[data-testid="stMetricValue"] {
-        font-size: 1.55rem !important;
+        font-size: 1.5rem !important;
     }
     </style>
     """,
@@ -535,39 +535,150 @@ all_sims = {
     "3PT Attempted": sim_stats["FG3A"],
 }
 p_sims = all_sims[stat_category]
-above_prob = np.mean(p_sims > benchmark_value) * 100.0
-below_prob = np.mean(p_sims < benchmark_value) * 100.0
+proj_mean = float(np.mean(p_sims))
+proj_med = int(np.median(p_sims))
+p25_stat, p75_stat = np.percentile(p_sims, [25, 75])
+above_prob = float(np.mean(p_sims > benchmark_value) * 100.0)
+below_prob = float(np.mean(p_sims < benchmark_value) * 100.0)
+push_prob = float(np.mean(p_sims == benchmark_value) * 100.0)
 
 # Header
-matchup_display = game_info["matchup"] if override_opponent == "AUTO" else f"{p_team} vs {o_clean}"
-date_display = game_info["date_label"] if override_opponent == "AUTO" else f"Override ({game_info['date_label']})"
+st.title("🏀 NBA Monte Carlo Player Simulation Engine")
+matchup_display = game_info["matchup"] if override_opponent == "AUTO" else f"{p_team} vs {o_clean} (Override)"
+date_display = game_info["date_label"] if override_opponent == "AUTO" else f"Manual Matchup ({game_info['date_label']})"
 
-st.markdown(f"## 🏀 {player_name} · `{p_team}` ({p_arch}, {loc_str})")
-st.caption(f"**{matchup_display}** • {date_display} • Spread **{expected_margin:+.1f}** • O/U **{expected_total:.1f}**")
+st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
+st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Spread: **{expected_margin:+.1f}**  |  Total: **{expected_total:.1f}**")
 
 # ==========================================
-# PAGE 1: STATS & PROPS CARD
+# PAGE 1: FULL STATS, MONTE CARLO & OUTLIER CHART
 # ==========================================
 if st.session_state.active_page == "stats":
     if restriction_flag:
-        st.warning(f"⚠️ **Minutes Restriction:** {restriction_reason} ({restriction_min_adj:+.1f}m)")
+        st.warning(f"⚠️ **Minutes Restriction Alert:** {restriction_reason} (Auto-adjusted {restriction_min_adj:+.1f} min)")
     elif restriction_reason:
-        st.warning(f"🩹 **Status:** {restriction_reason}")
+        st.warning(f"🩹 **Player Injury Status:** {restriction_reason}")
 
-    # 4-Metric Row
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric(f"Proj {stat_category}", f"{np.mean(p_sims):.1f}", f"Med {int(np.median(p_sims))}")
-    c2.metric(f"Over {benchmark_value}", f"{above_prob:.1f}%")
-    c3.metric("Proj Mins", f"{projected_minutes:.1f}", f"{combined_min_delta + restriction_min_adj:+.1f}m")
-    c4.metric("Proj USG%", f"{projected_usg:.1f}%", f"{combined_usg_delta:+.1f}%")
+    # Top 5 KPI Metrics
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric(f"Projected {stat_category}", f"{proj_mean:.2f}", f"Median: {proj_med}")
+    c2.metric(f"Sim Over {benchmark_value}", f"{above_prob:.1f}%", f"{proj_mean - benchmark_value:+.2f} edge")
+    c3.metric(f"Sim Under {benchmark_value}", f"{below_prob:.1f}%", f"Push: {push_prob:.1f}%" if push_prob > 0 else "No push")
+    c4.metric("Projected Minutes", f"{projected_minutes:.1f}", f"{combined_min_delta + restriction_min_adj:+.1f} adj")
+    c5.metric("Projected USG%", f"{projected_usg:.1f}%", f"Szn: {szn_usg:.1f}% ({combined_usg_delta:+.1f}%)")
 
-    # Prepare Historical Data
+    # Quick Monte Carlo Simulation Outcome Summary
+    lean_side = "OVER" if above_prob > below_prob else ("UNDER" if below_prob > above_prob else "TOSS-UP")
+    win_prob = max(above_prob, below_prob)
+    confidence_tag = "Strong Lean" if win_prob >= 62.0 else ("Moderate Lean" if win_prob >= 55.0 else "Coin Flip")
+    driver_parts = [
+        f"{projected_minutes:.1f} proj mins",
+        f"{projected_usg:.1f}% proj USG",
+        f"vs #{int(o_row['DEF_RANK'])} Def / {dvp_m['PTS']:.2f}x {p_arch} DvP",
+    ]
+    if on_off_notes:
+        driver_parts.append(", ".join(on_off_notes))
+    if is_b2b:
+        driver_parts.append("B2B fatigue (-2.5%)")
+
+    st.success(
+        f"🎲 **Monte Carlo Outcome Summary ({stat_category} vs {benchmark_value}):** "
+        f"**{lean_side} {benchmark_value}** ({confidence_tag} — **{above_prob:.1f}% Over** / **{below_prob:.1f}% Under**). "
+        f"Across 30,000 simulations, {player_name} averages **{proj_mean:.2f} {stat_category}** (Median: **{proj_med}**, "
+        f"50% core range: **{int(p25_stat)}–{int(p75_stat)}**) driven by {' • '.join(driver_parts)}."
+    )
+
+    st.caption(
+        f"Shot Split: {fg2_share:.0f}% 2PA / {fg3_share:.0f}% 3PA (TS%: {szn_ts:.1f}%) | "
+        f"Pace: {expected_game_pace:.1f} | Implied Team Pts: {implied_team_pts:.1f} | B2B: {is_b2b} | "
+        f"Positional DvP ({p_arch}): PTS {dvp_m['PTS']:.2f}x, REB {dvp_m['REB']:.2f}x, AST {dvp_m['AST']:.2f}x"
+    )
+
+    # ==========================================
+    # TOP SECTION: FULL STAT PROJECTIONS & MONTE CARLO DISTRIBUTION
+    # ==========================================
+    col_left, col_right = st.columns([1.2, 1])
+
     table_specs = [
         ("Points", "PTS"), ("Rebounds", "REB"), ("Assists", "AST"),
         ("PRA", "PRA"), ("Reb + Ast", "RA"), ("3-Pointers Made", "FG3M"),
         ("Turnovers", "TOV"), ("Blocks", "BLK"), ("Steals", "STL"),
         ("FG Attempted", "FGA"), ("3PT Attempted", "FG3A")
     ]
+
+    with col_left:
+        st.markdown("### 📊 Stat Projections")
+        rows = []
+        for p_lbl, stat_key in table_specs:
+            sims = all_sims[p_lbl]
+            p25, p50, p75 = np.percentile(sims, [25, 50, 75])
+            s_map = player_df[stat_key] / player_df["MIN_NUM"]
+            rows.append({
+                "Stat": p_lbl,
+                "Szn/Min": round(float(s_map.mean()), 3),
+                "EWMA/Min": round(float(s_map.ewm(span=12, adjust=False).mean().iloc[-1]), 3),
+                "Proj Mean": round(float(np.mean(sims)), 2),
+                "Median": int(p50),
+                "25%-75%": f"{int(p25)} - {int(p75)}"
+            })
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+    with col_right:
+        st.markdown(f"### 📈 {stat_category} Sim Distribution")
+        sim_vals, sim_counts = np.unique(p_sims.astype(int), return_counts=True)
+        sim_probs = (sim_counts / N_SIMS) * 100.0
+        over_cum = [float(np.mean(p_sims > v) * 100.0) for v in sim_vals]
+        sim_colors = ["#4ade80" if v > benchmark_value else "#38bdf8" for v in sim_vals]
+
+        fig_sim = go.Figure()
+        fig_sim.add_trace(go.Bar(
+            x=sim_vals,
+            y=sim_probs,
+            marker_color=sim_colors,
+            marker_line=dict(color="#0f172a", width=1),
+            customdata=over_cum,
+            hovertemplate=(
+                f"<b>{stat_category}: %{{x}}</b><br>"
+                "Exact Prob: %{y:.1f}% | Over %{x}: %{customdata:.1f}%<extra></extra>"
+            ),
+            name=""
+        ))
+        fig_sim.add_vline(
+            x=benchmark_value,
+            line_dash="dash",
+            line_color="#f87171",
+            line_width=2,
+            annotation_text=f"Line: {benchmark_value}",
+            annotation_position="top right",
+            annotation_font_color="#f87171"
+        )
+        fig_sim.add_vline(
+            x=proj_mean,
+            line_dash="solid",
+            line_color="#4ade80",
+            line_width=2,
+            annotation_text=f"Mean: {proj_mean:.1f}",
+            annotation_position="top left",
+            annotation_font_color="#4ade80"
+        )
+        fig_sim.update_layout(
+            template="plotly_dark",
+            paper_bgcolor="#0e1117",
+            plot_bgcolor="#0e1117",
+            height=415,
+            margin=dict(l=20, r=20, t=35, b=30),
+            xaxis_title=stat_category,
+            yaxis_title="Probability (%)",
+            hovermode="closest",
+            dragmode=False,
+            hoverlabel=dict(bgcolor="#1e293b", bordercolor="#475569", font=dict(color="#f8fafc", size=11)),
+            showlegend=False
+        )
+        st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
+
+    # ==========================================
+    # HISTORICAL PROP LOG & SUPPORTING STATS
+    # ==========================================
     stat_col_map = dict(table_specs)
     target_col = stat_col_map[stat_category]
     p_hist = hist_df[hist_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
@@ -594,48 +705,45 @@ if st.session_state.active_page == "stats":
     }
     chart_df = window_map[chart_window].copy()
 
-    # Quick Split Hit Rate Strip (H2H | L5 | L10 | L20 | SZN)
-    def quick_pct(df_s):
-        if df_s.empty:
-            return "—"
-        return f"{((df_s[target_col] > benchmark_value).mean() * 100.0):.0f}%"
+    st.markdown(f"### 🎯 Historical Prop Log — {chart_window} ({stat_category} vs {benchmark_value})")
 
-    s1, s2, s3, s4, s5 = st.columns(5)
-    s1.metric("H2H", quick_pct(p_h2h))
-    s2.metric("L5", quick_pct(p_szn_27.tail(5)))
-    s3.metric("L10", quick_pct(p_szn_27.tail(10)))
-    s4.metric("L20", quick_pct(p_szn_27.tail(20)))
-    s5.metric("SZN", quick_pct(p_szn_27))
-
-    # ==========================================
-    # RESPONSIVE OUTLIER-STYLE BAR CHART
-    # ==========================================
     if not chart_df.empty:
         vals = chart_df[target_col].values
         mins_vals = chart_df["MIN_NUM"].values
         usg_vals = chart_df["USG_PCT"].values
+        above_cnt = int((vals > benchmark_value).sum())
+        below_cnt = int((vals < benchmark_value).sum())
+        push_cnt = int((vals == benchmark_value).sum())
         total_gp = len(vals)
+        hit_pct = (above_cnt / total_gp) * 100.0
+        win_avg = float(np.mean(vals))
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric(f"{chart_window} Hit Rate", f"{hit_pct:.1f}%", f"{above_cnt} of {total_gp} Games")
+        m2.metric(f"{chart_window} Average", f"{win_avg:.1f}", f"{win_avg - benchmark_value:+.1f} vs Line")
+        m3.metric("Overs / Unders", f"{above_cnt}W - {below_cnt}L", f"Pushes: {push_cnt}")
+        m4.metric("Avg Minutes", f"{chart_df['MIN_NUM'].mean():.1f} min")
 
         colors = ["#4ade80" if v > benchmark_value else ("#94a3b8" if v == benchmark_value else "#f87171") for v in vals]
         x_labels = [
-            f"{dt.strftime('%-m/%-d') if hasattr(dt, 'strftime') else ''}<br>vs {opp if pd.notna(opp) else ''}"
+            f"{dt.strftime('%m/%d')}<br>vs {opp if pd.notna(opp) else ''}"
             for dt, opp in zip(chart_df["GAME_DT"], chart_df["DERIVED_OPP"])
         ]
         short_dates = [dt.strftime("%m/%d") for dt in chart_df["GAME_DT"]]
         opps_clean = [opp if pd.notna(opp) else "OPP" for opp in chart_df["DERIVED_OPP"]]
 
         top_val = max(max(vals), benchmark_value, 1.0)
-        y_ceiling = top_val * 1.18
+        y_ceiling = top_val * 1.20
 
         fig_bar = go.Figure()
 
         fig_bar.add_hrect(
             y0=benchmark_value, y1=y_ceiling,
-            fillcolor="rgba(74, 222, 128, 0.06)", line_width=0, layer="below"
+            fillcolor="rgba(74, 222, 128, 0.05)", line_width=0, layer="below"
         )
         fig_bar.add_hrect(
             y0=0, y1=benchmark_value,
-            fillcolor="rgba(248, 113, 113, 0.06)", line_width=0, layer="below"
+            fillcolor="rgba(248, 113, 113, 0.05)", line_width=0, layer="below"
         )
 
         fig_bar.add_trace(
@@ -647,7 +755,7 @@ if st.session_state.active_page == "stats":
                 text=[f"{int(v)}" for v in vals],
                 textposition="outside",
                 cliponaxis=False,
-                textfont=dict(color="#f8fafc", size=12 if total_gp <= 12 else 9, family="Arial Black"),
+                textfont=dict(color="#f8fafc", size=11 if total_gp <= 22 else 8.5, family="Arial Black"),
                 customdata=np.column_stack([short_dates, opps_clean, mins_vals, usg_vals]),
                 hovertemplate=(
                     "<b>%{customdata[0]} vs %{customdata[1]} · %{y}</b><br>"
@@ -659,12 +767,12 @@ if st.session_state.active_page == "stats":
 
         fig_bar.add_hline(
             y=benchmark_value,
-            line_dash="solid",
-            line_color="rgba(248, 250, 252, 0.75)",
-            line_width=1.5,
-            annotation_text=f"<b>{benchmark_value}</b>",
-            annotation_position="right",
-            annotation_font=dict(color="#f8fafc", size=12),
+            line_dash="dash",
+            line_color="rgba(248, 250, 252, 0.8)",
+            line_width=1.8,
+            annotation_text=f"<b>Line: {benchmark_value}</b>",
+            annotation_position="top right",
+            annotation_font=dict(color="#f8fafc", size=11),
             annotation_bgcolor="rgba(15, 23, 42, 0.85)",
             annotation_borderpad=3
         )
@@ -673,144 +781,139 @@ if st.session_state.active_page == "stats":
             template="plotly_dark",
             paper_bgcolor="#0e1117",
             plot_bgcolor="#0e1117",
-            height=430,
-            bargap=0.25,
-            margin=dict(l=16, r=42, t=28, b=52),
+            height=340,
+            bargap=0.26,
+            margin=dict(l=16, r=20, t=28, b=48),
             hovermode="closest",
             dragmode=False,
             hoverlabel=dict(
                 bgcolor="#1e293b",
                 bordercolor="#475569",
-                font=dict(color="#f8fafc", size=12)
+                font=dict(color="#f8fafc", size=11)
             ),
             showlegend=False,
             xaxis=dict(
                 showgrid=False,
                 showspikes=False,
-                tickangle=0 if total_gp <= 15 else -45,
-                tickfont=dict(color="#cbd5e1", size=11 if total_gp <= 15 else 9)
+                tickangle=0 if total_gp <= 14 else -45,
+                tickfont=dict(color="#cbd5e1", size=10 if total_gp <= 15 else 8.5)
             ),
             yaxis=dict(
                 range=[0, y_ceiling],
                 gridcolor="rgba(255,255,255,0.06)",
                 zerolinecolor="rgba(255,255,255,0.12)",
                 showspikes=False,
-                tickfont=dict(color="#94a3b8", size=11)
+                tickfont=dict(color="#94a3b8", size=10)
             )
         )
 
         st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
 
         # Supporting Stats Strip right beneath the graph
-        st.markdown("**Supporting Stats** (`" + chart_window + "` Avg)")
         sup1, sup2, sup3, sup4 = st.columns(4)
-        sup1.metric("Minutes", f"{chart_df['MIN_NUM'].mean():.1f}")
-        sup2.metric("USG%", f"{chart_df['USG_PCT'].mean():.1f}%")
-        sup3.metric("FG Made/Att", f"{chart_df['FGM'].mean():.1f} / {chart_df['FGA'].mean():.1f}")
-        sup4.metric("3PT Made/Att", f"{chart_df['FG3M'].mean():.1f} / {chart_df['FG3A'].mean():.1f}")
+        sup1.metric(f"{chart_window} Mins", f"{chart_df['MIN_NUM'].mean():.1f}")
+        sup2.metric(f"{chart_window} USG%", f"{chart_df['USG_PCT'].mean():.1f}%")
+        sup3.metric(f"{chart_window} FG", f"{chart_df['FGM'].mean():.1f} / {chart_df['FGA'].mean():.1f}")
+        sup4.metric(f"{chart_window} 3PT", f"{chart_df['FG3M'].mean():.1f} / {chart_df['FG3A'].mean():.1f}")
     else:
         st.info(f"No games found for {player_name} in window '{chart_window}'.")
 
-    # Expandable Full Stat Table & Sim Distribution
-    with st.expander("📊 Full Stat Projections & Monte Carlo Distribution"):
-        rows = []
-        for p_lbl, stat_key in table_specs:
-            sims = all_sims[p_lbl]
-            p25, p50, p75 = np.percentile(sims, [25, 50, 75])
-            rows.append({
-                "Stat": p_lbl,
-                "Proj": round(float(np.mean(sims)), 1),
-                "Med": int(p50),
-                "25%-75%": f"{int(p25)}-{int(p75)}"
-            })
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    def calc_hit_stats(df_sub, label):
+        if df_sub.empty:
+            return {"Split": label, "Games": 0, "Above": 0, "Below": 0, "Push": 0, "Above %": "0.0%"}
+        vals_s = df_sub[target_col]
+        a_cnt = int((vals_s > benchmark_value).sum())
+        b_cnt = int((vals_s < benchmark_value).sum())
+        p_cnt = int((vals_s == benchmark_value).sum())
+        return {"Split": label, "Games": len(vals_s), "Above": a_cnt, "Below": b_cnt, "Push": p_cnt, "Above %": f"{(a_cnt / len(vals_s)) * 100.0:.1f}%"}
 
-        sim_vals, sim_counts = np.unique(p_sims.astype(int), return_counts=True)
-        sim_probs = (sim_counts / N_SIMS) * 100.0
-        sim_colors = ["#4ade80" if v > benchmark_value else "#38bdf8" for v in sim_vals]
-        fig_sim = go.Figure(go.Bar(
-            x=sim_vals, y=sim_probs, marker_color=sim_colors,
-            hovertemplate=f"{stat_category} %{{x}}: %{{y:.1f}}%<extra></extra>"
-        ))
-        fig_sim.add_vline(x=benchmark_value, line_dash="dash", line_color="#f87171")
-        fig_sim.update_layout(
-            template="plotly_dark", paper_bgcolor="#0e1117", plot_bgcolor="#0e1117",
-            height=260, margin=dict(l=10, r=10, t=15, b=25), hovermode="closest", dragmode=False
-        )
-        st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
+    hit_df = pd.DataFrame([
+        calc_hit_stats(p_szn_27.tail(5), "Last 5 Games (L5)"),
+        calc_hit_stats(p_szn_27.tail(10), "Last 10 Games (L10)"),
+        calc_hit_stats(p_szn_27.tail(20), "Last 20 Games (L20)"),
+        calc_hit_stats(p_szn_27, "2026-27 Season"),
+        calc_hit_stats(p_h2h, f"vs {o_clean} (2025-27)")
+    ])
+    st.dataframe(hit_df, use_container_width=True, hide_index=True)
 
     # Bottom Navigation Bar
     st.markdown("---")
     inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
     b_col1, b_col2 = st.columns(2)
     with b_col1:
-        st.button("📊 Statistics", on_click=go_to_stats, use_container_width=True, disabled=True)
+        st.button("📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, disabled=True)
     with b_col2:
-        st.button(f"📰 News & Impact{inj_badge} ➔", on_click=go_to_news, use_container_width=True, type="primary")
+        st.button(f"📰 Live News & Injury Impact{inj_badge} ➔", on_click=go_to_news, use_container_width=True, type="primary")
 
 # ==========================================
 # PAGE 2: DEDICATED NEWS, INJURIES & IMPACT PAGE
 # ==========================================
 elif st.session_state.active_page == "news":
-    st.button("⬅️  📊 Back to Statistics", on_click=go_to_stats)
-    st.markdown(f"### 📰 News & Injury Impact — {player_name}")
+    st.button("⬅️  📊 Back to Statistics & Projections", on_click=go_to_stats)
+    st.markdown(f"## 📰 Live News, Injury Report & Impact Summary — {player_name}")
 
     if restriction_flag:
-        st.warning(f"⚠️ **Minutes Restriction:** {restriction_reason} ({restriction_min_adj:+.1f}m)")
+        st.warning(f"⚠️ **Minutes Restriction Alert:** {restriction_reason} (Auto-adjusted {restriction_min_adj:+.1f} min)")
     elif restriction_reason:
-        st.warning(f"🩹 **Status:** {restriction_reason}")
+        st.warning(f"🩹 **Player Injury Status:** {restriction_reason}")
 
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Proj Mins", f"{projected_minutes:.1f}m", f"{combined_min_delta + restriction_min_adj:+.1f}m")
-    k2.metric("Proj USG%", f"{projected_usg:.1f}%", f"{combined_usg_delta:+.1f}%")
-    k3.metric("OUT Teammates", f"{len(injured_teammates)}")
-
-    st.markdown(f"#### 🏥 {p_team} Injury Impact on {player_name}")
-    if impact_breakdown_rows:
-        st.dataframe(pd.DataFrame(impact_breakdown_rows), use_container_width=True, hide_index=True)
-    else:
-        st.info(f"No active `OUT` teammates impacting {player_name}'s rotation right now.")
-
-    st.markdown(f"**Official {p_team} Injury List:**")
-    if team_injuries:
-        inj_summary_rows = [
-            {"Player": i["name"], "Status": i["status"], "Injury": i["type"] or "—", "Note": i["comment"]}
-            for i in team_injuries
-        ]
-        st.dataframe(pd.DataFrame(inj_summary_rows), use_container_width=True, hide_index=True)
-    else:
-        st.caption(f"No players currently listed on {p_team}'s official ESPN injury report.")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Projected Minutes", f"{projected_minutes:.1f} min", f"{combined_min_delta + restriction_min_adj:+.1f} min impact")
+    k2.metric("Projected USG%", f"{projected_usg:.1f}%", f"{combined_usg_delta:+.1f}% from OUTs")
+    k3.metric("Active OUT Teammates", f"{len(injured_teammates)}")
+    k4.metric("Opponent Listed Injuries", f"{len(injuries_map.get(o_clean, []))}")
 
     st.markdown("---")
-    st.markdown(f"#### 🛡️ {o_clean} Opponent Injury Report")
-    opp_injuries = injuries_map.get(o_clean, [])
-    if opp_injuries:
-        opp_rows = [
-            {"Player": i["name"], "Status": i["status"], "Injury": i["type"] or "—", "Note": i["comment"]}
-            for i in opp_injuries
-        ]
-        st.dataframe(pd.DataFrame(opp_rows), use_container_width=True, hide_index=True)
-    else:
-        st.info(f"{o_clean} Injury Report: Clean / None listed")
+    imp_col1, imp_col2 = st.columns([1.15, 1])
 
-    st.markdown("---")
-    st.markdown(f"#### 📡 Latest Headlines ({player_name}, {p_team}, {o_clean})")
-    relevant_news = [
-        n for n in live_news
-        if (player_name in n["tags"]) or (p_team in n["tags"]) or (o_clean in n["tags"])
-        or (player_name.lower() in n["headline"].lower())
-    ]
-    if relevant_news:
-        for item in relevant_news[:6]:
-            st.markdown(f"**• {item['headline']}**")
-            if item["description"]:
-                st.caption(item["description"])
-    else:
-        st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
+    with imp_col1:
+        st.markdown(f"### 🏥 {p_team} Injury Report & Impact on {player_name}")
+        if impact_breakdown_rows:
+            st.markdown("**Historical On/Off Impact Breakdown (When Teammate is OUT):**")
+            st.dataframe(pd.DataFrame(impact_breakdown_rows), use_container_width=True, hide_index=True)
+        else:
+            st.info(f"No active `OUT` teammates impacting {player_name}'s rotation right now.")
+
+        st.markdown(f"**Official {p_team} Injury List:**")
+        if team_injuries:
+            inj_summary_rows = [
+                {"Player": i["name"], "Status": i["status"], "Injury": i["type"] or "—", "Note": i["comment"]}
+                for i in team_injuries
+            ]
+            st.dataframe(pd.DataFrame(inj_summary_rows), use_container_width=True, hide_index=True)
+        else:
+            st.caption(f"No players currently listed on {p_team}'s official ESPN injury report.")
+
+    with imp_col2:
+        st.markdown(f"### 🗞️ Live News & {o_clean} Opponent Status")
+        opp_injuries = injuries_map.get(o_clean, [])
+        if opp_injuries:
+            opp_rows = [
+                {"Opponent Player": i["name"], "Status": i["status"], "Injury": i["type"] or "—", "Note": i["comment"]}
+                for i in opp_injuries
+            ]
+            st.dataframe(pd.DataFrame(opp_rows), use_container_width=True, hide_index=True)
+        else:
+            st.info(f"{o_clean} Injury Report: Clean / None listed")
+
+        st.markdown("---")
+        st.markdown(f"### 📡 Latest Headlines ({player_name}, {p_team}, {o_clean})")
+        relevant_news = [
+            n for n in live_news
+            if (player_name in n["tags"]) or (p_team in n["tags"]) or (o_clean in n["tags"])
+            or (player_name.lower() in n["headline"].lower())
+        ]
+        if relevant_news:
+            for item in relevant_news[:6]:
+                st.markdown(f"**• {item['headline']}**")
+                if item["description"]:
+                    st.caption(item["description"])
+        else:
+            st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
 
     st.markdown("---")
     b_col1, b_col2 = st.columns(2)
     with b_col1:
-        st.button("⬅️  📊 Statistics", on_click=go_to_stats, use_container_width=True, type="primary")
+        st.button("⬅️  📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, type="primary")
     with b_col2:
-        st.button("📰 News & Impact", on_click=go_to_news, use_container_width=True, disabled=True)
+        st.button("📰 Live News & Injury Impact", on_click=go_to_news, use_container_width=True, disabled=True)
