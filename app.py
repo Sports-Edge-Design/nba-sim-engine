@@ -1,4 +1,5 @@
 import datetime
+from zoneinfo import ZoneInfo
 import requests
 import numpy as np
 import pandas as pd
@@ -115,29 +116,71 @@ def load_nba_data():
     return reg, hist, ts, dvp
 
 
-@st.cache_data(ttl=900)
-def get_live_slate():
-    abbr_fix = {"GS": "GSW", "NY": "NYK", "SA": "SAS", "NO": "NOP", "UTAH": "UTA", "WSH": "WAS"}
+@st.cache_data(ttl=900, show_spinner="Fetching upcoming NBA schedule & odds...")
+def get_upcoming_slate(days_ahead=7):
+    # Keep abbreviations aligned with sportsdataverse parquet files
+    abbr_fix = {"GSW": "GS", "NYK": "NY", "SAS": "SA", "NOP": "NO", "UTA": "UTAH", "WAS": "WSH"}
     slate = {}
-    try:
-        today_str = datetime.datetime.now().strftime("%Y%m%d")
-        url = f"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates={today_str}"
-        data = requests.get(url, timeout=6).json()
-        for ev in data.get("events", []):
-            comp = ev["competitions"][0]
-            home = next(c for c in comp["competitors"] if c["homeAway"] == "home")
-            away = next(c for c in comp["competitors"] if c["homeAway"] == "away")
-            h_a = abbr_fix.get(home["team"]["abbreviation"], home["team"]["abbreviation"])
-            a_a = abbr_fix.get(away["team"]["abbreviation"], away["team"]["abbreviation"])
-            odds_l = comp.get("odds", [])
-            sp_h, ou = (
-                (float(odds_l[0].get("spread", 0.0)), float(odds_l[0].get("overUnder", 224.0)))
-                if odds_l else (0.0, 224.0)
-            )
-            slate[h_a] = {"opp": a_a, "spread": sp_h, "total": ou, "home": True}
-            slate[a_a] = {"opp": h_a, "spread": -sp_h, "total": ou, "home": False}
-    except Exception:
-        pass
+    et_tz = ZoneInfo("America/New_York")
+    base_dt = datetime.datetime.now(et_tz)
+
+    for offset in range(days_ahead):
+        dt_obj = base_dt + datetime.timedelta(days=offset)
+        date_str = dt_obj.strftime("%Y%m%d")
+        try:
+            url = f"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates={date_str}"
+            data = requests.get(url, timeout=6).json()
+            for ev in data.get("events", []):
+                comp = ev["competitions"][0]
+                status_state = comp.get("status", {}).get("type", {}).get("state", "pre")
+                # Skip completed games so we always grab the team's NEXT unplayed/live game
+                if status_state == "post":
+                    continue
+
+                home = next(c for c in comp["competitors"] if c["homeAway"] == "home")
+                away = next(c for c in comp["competitors"] if c["homeAway"] == "away")
+                h_a = abbr_fix.get(home["team"]["abbreviation"], home["team"]["abbreviation"])
+                a_a = abbr_fix.get(away["team"]["abbreviation"], away["team"]["abbreviation"])
+
+                # Parse start time into ET
+                raw_date = ev.get("date", "")
+                try:
+                    game_dt_et = datetime.datetime.fromisoformat(raw_date.replace("Z", "+00:00")).astimezone(et_tz)
+                    date_label = game_dt_et.strftime("%a, %b %d • %I:%M %p ET")
+                    game_date_norm = pd.Timestamp(game_dt_et.date())
+                except Exception:
+                    date_label = dt_obj.strftime("%a, %b %d")
+                    game_date_norm = pd.Timestamp(dt_obj.date())
+
+                odds_l = comp.get("odds", [])
+                sp_h, ou = (
+                    (float(odds_l[0].get("spread", 0.0)), float(odds_l[0].get("overUnder", 224.0)))
+                    if odds_l else (0.0, 224.0)
+                )
+
+                # Only store the FIRST upcoming game found for each team
+                if h_a not in slate:
+                    slate[h_a] = {
+                        "opp": a_a,
+                        "spread": sp_h,
+                        "total": ou,
+                        "home": True,
+                        "date_label": date_label,
+                        "game_date": game_date_norm,
+                        "matchup": f"{a_a} @ {h_a}"
+                    }
+                if a_a not in slate:
+                    slate[a_a] = {
+                        "opp": h_a,
+                        "spread": -sp_h,
+                        "total": ou,
+                        "home": False,
+                        "date_label": date_label,
+                        "game_date": game_date_norm,
+                        "matchup": f"{a_a} @ {h_a}"
+                    }
+        except Exception:
+            continue
     return slate
 
 
@@ -145,7 +188,7 @@ def get_live_slate():
 # 2. SIDEBAR CONTROLS
 # ==========================================
 reg_df, hist_df, ts_df, dvp_df = load_nba_data()
-slate = get_live_slate()
+slate = get_upcoming_slate()
 
 st.sidebar.header("⚙️ Simulation Controls")
 player_list = sorted(reg_df["athlete_display_name"].unique())
@@ -182,7 +225,18 @@ p_arch = player_df["ARCHETYPE"].iloc[-1]
 p_row = ts_df[ts_df["team_abbreviation"] == p_team].iloc[0]
 
 neutral_total = round(float(p_row["TEAM_PPG"]) * 2.0, 1)
-game_info = slate.get(p_team, {"opp": "ORL", "spread": 0.0, "total": neutral_total, "home": True})
+game_info = slate.get(
+    p_team,
+    {
+        "opp": "ORL",
+        "spread": 0.0,
+        "total": neutral_total,
+        "home": True,
+        "date_label": "TBD (No game in next 7 days)",
+        "game_date": pd.Timestamp.now().normalize(),
+        "matchup": f"{p_team} vs ORL"
+    }
+)
 
 o_clean = game_info["opp"] if override_opponent == "AUTO" else override_opponent
 espn_abbr_map = {"SAS": "SA", "GSW": "GS", "NYK": "NY", "NOP": "NO", "UTA": "UTAH", "WAS": "WSH"}
@@ -199,8 +253,9 @@ implied_team_pts = (expected_total / 2.0) - (expected_margin / 2.0)
 pts_env_ratio = float(np.clip(implied_team_pts / float(p_row["TEAM_PPG"]), 0.90, 1.10))
 env_mult = 0.30 * pace_mult + 0.70 * pts_env_ratio
 
+# Check Back-to-Back relative to the actual next scheduled game date
 team_games_dates = reg_df[reg_df["team_abbreviation"] == p_team]["GAME_DT"].drop_duplicates().sort_values()
-target_dt = pd.Timestamp.now().normalize()
+target_dt = game_info["game_date"]
 is_b2b = ((target_dt - team_games_dates.iloc[-1].normalize()).days == 1) if not team_games_dates.empty else False
 b2b_mult = 0.975 if is_b2b else 1.0
 
@@ -320,8 +375,13 @@ p_sims = all_sims[stat_category]
 above_prob = np.mean(p_sims > benchmark_value) * 100.0
 below_prob = np.mean(p_sims < benchmark_value) * 100.0
 
-# Top KPI Cards
+# Top Header & Next Scheduled Game Banner
+matchup_display = game_info["matchup"] if override_opponent == "AUTO" else f"{p_team} vs {o_clean} (Override)"
+date_display = game_info["date_label"] if override_opponent == "AUTO" else f"Manual Matchup ({game_info['date_label']})"
+
 st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
+st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Spread: **{expected_margin:+.1f}**  |  Total: **{expected_total:.1f}**")
+
 c1, c2, c3, c4 = st.columns(4)
 c1.metric(f"Projected {stat_category}", f"{np.mean(p_sims):.2f}", f"Median: {int(np.median(p_sims))}")
 c2.metric(f"Sim Above {benchmark_value}", f"{above_prob:.1f}%")
