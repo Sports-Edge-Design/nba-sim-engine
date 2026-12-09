@@ -1,7 +1,7 @@
 streamlit
-pandas
-numpy
-scipy
-matplotlib
 requests
+numpy
+pandas
+plotly
+scipy
 pyarrow
