@@ -23,10 +23,22 @@ def load_nba_data():
     hist = pd.concat([df_26, df_27], ignore_index=True)
     hist = hist[(hist["season_type"] == 2) & (pd.to_numeric(hist["minutes"], errors="coerce") > 5)].copy()
     
-    for col, src in [("PTS", "points"), ("REB", "rebounds"), ("AST", "assists"), ("FG3M", "three_point_field_goals_made")]:
+    raw_map = [
+        ("PTS", "points"),
+        ("REB", "rebounds"),
+        ("AST", "assists"),
+        ("FG3M", "three_point_field_goals_made"),
+        ("TOV", "turnovers"),
+        ("BLK", "blocks"),
+        ("STL", "steals"),
+        ("FGA", "field_goals_attempted"),
+        ("FG3A", "three_point_field_goals_attempted"),
+    ]
+    for col, src in raw_map:
         hist[col] = pd.to_numeric(hist[src], errors="coerce").fillna(0)
         
     hist["PRA"] = hist["PTS"] + hist["REB"] + hist["AST"]
+    hist["RA"] = hist["REB"] + hist["AST"]
     hist["MIN_NUM"] = pd.to_numeric(hist["minutes"], errors="coerce")
     hist["GAME_DT"] = pd.to_datetime(hist["game_date"])
     hist = hist.sort_values(["athlete_display_name", "GAME_DT"]).reset_index(drop=True)
@@ -43,14 +55,15 @@ def load_nba_data():
 
     tg = reg.groupby(["game_id", "team_abbreviation"], as_index=False).agg(
         PTS=("PTS", "sum"), REB=("REB", "sum"), AST=("AST", "sum"), FG3M=("FG3M", "sum"),
-        FGA=("field_goals_attempted", "sum"), FTA=("free_throws_attempted", "sum"),
-        OREB=("offensive_rebounds", "sum"), TOV=("turnovers", "sum")
+        FGA=("FGA", "sum"), FTA=("free_throws_attempted", "sum"),
+        OREB=("offensive_rebounds", "sum"), TOV=("TOV", "sum"),
+        BLK=("BLK", "sum"), STL=("STL", "sum"), FG3A=("FG3A", "sum")
     )
     tg["POSS"] = tg["FGA"] + 0.44 * tg["FTA"] - tg["OREB"] + tg["TOV"]
 
     oa = pd.merge(
         tg[["game_id", "team_abbreviation", "POSS", "PTS"]],
-        tg[["game_id", "team_abbreviation", "PTS", "REB", "AST", "FG3M", "POSS"]],
+        tg[["game_id", "team_abbreviation", "PTS", "REB", "AST", "FG3M", "TOV", "BLK", "STL", "FGA", "FG3A", "POSS"]],
         on="game_id"
     )
     oa = oa[oa["team_abbreviation_x"] != oa["team_abbreviation_y"]].copy()
@@ -60,31 +73,44 @@ def load_nba_data():
     oa["REB_100"] = oa["REB"] * pf
     oa["AST_100"] = oa["AST"] * pf
     oa["FG3_100"] = oa["FG3M"] * pf
+    oa["TOV_100"] = oa["TOV"] * pf
+    oa["BLK_100"] = oa["BLK"] * pf
+    oa["STL_100"] = oa["STL"] * pf
+    oa["FGA_100"] = oa["FGA"] * pf
+    oa["FG3A_100"] = oa["FG3A"] * pf
 
     ts = oa.groupby("team_abbreviation_x", as_index=False).agg(
         PACE=("GAME_PACE", "mean"), TEAM_PPG=("PTS_x", "mean"), DEF_RTG=("DEF_RTG", "mean"),
-        REB_100=("REB_100", "mean"), AST_100=("AST_100", "mean"), FG3_100=("FG3_100", "mean")
+        REB_100=("REB_100", "mean"), AST_100=("AST_100", "mean"), FG3_100=("FG3_100", "mean"),
+        TOV_100=("TOV_100", "mean"), BLK_100=("BLK_100", "mean"), STL_100=("STL_100", "mean"),
+        FGA_100=("FGA_100", "mean"), FG3A_100=("FG3A_100", "mean")
     ).rename(columns={"team_abbreviation_x": "team_abbreviation"})
 
-    for col, r_col in [("DEF_RTG", "DEF_RANK"), ("REB_100", "REB_RANK"), ("AST_100", "AST_RANK"), ("FG3_100", "FG3_RANK")]:
+    rank_cols = [
+        ("DEF_RTG", "DEF_RANK"), ("REB_100", "REB_RANK"), ("AST_100", "AST_RANK"),
+        ("FG3_100", "FG3_RANK"), ("TOV_100", "TOV_RANK"), ("BLK_100", "BLK_RANK"),
+        ("STL_100", "STL_RANK"), ("FGA_100", "FGA_RANK"), ("FG3A_100", "FG3A_RANK")
+    ]
+    for col, r_col in rank_cols:
         ts[r_col] = ts[col].rank(ascending=True)
 
     game_opps = oa[["game_id", "team_abbreviation_x", "team_abbreviation_y"]].rename(
         columns={"team_abbreviation_x": "OPP_TEAM", "team_abbreviation_y": "team_abbreviation"}
     )
     dvp_base = reg.merge(game_opps, on=["game_id", "team_abbreviation"], how="inner")
-    for s in ["PTS", "REB", "AST", "FG3M"]:
+    core_9 = ["PTS", "REB", "AST", "FG3M", "TOV", "BLK", "STL", "FGA", "FG3A"]
+    for s in core_9:
         dvp_base[f"{s}_PM"] = dvp_base[s] / dvp_base["MIN_NUM"]
 
     dvp_team = dvp_base.groupby(["OPP_TEAM", "ARCHETYPE"], as_index=False).agg(
-        PTS_PM=("PTS_PM", "mean"), REB_PM=("REB_PM", "mean"), AST_PM=("AST_PM", "mean"), FG3M_PM=("FG3M_PM", "mean")
+        **{f"{s}_PM": (f"{s}_PM", "mean") for s in core_9}
     )
     dvp_lg = dvp_base.groupby("ARCHETYPE", as_index=False).agg(
-        LG_PTS=("PTS_PM", "mean"), LG_REB=("REB_PM", "mean"), LG_AST=("AST_PM", "mean"), LG_FG3M=("FG3M_PM", "mean")
+        **{f"LG_{s}": (f"{s}_PM", "mean") for s in core_9}
     )
     dvp = dvp_team.merge(dvp_lg, on="ARCHETYPE")
-    for s in ["PTS", "REB", "AST", "FG3M"]:
-        dvp[f"{s}_DVP_MULT"] = np.clip(dvp[f"{s}_PM"] / dvp[f"LG_{s}"], 0.90, 1.12)
+    for s in core_9:
+        dvp[f"{s}_DVP_MULT"] = np.clip(dvp[f"{s}_PM"] / np.maximum(dvp[f"LG_{s}"], 0.005), 0.90, 1.12)
 
     return reg, hist, ts, dvp
 
@@ -126,7 +152,12 @@ player_list = sorted(reg_df["athlete_display_name"].unique())
 default_idx = player_list.index("Amen Thompson") if "Amen Thompson" in player_list else 0
 player_name = st.sidebar.selectbox("Select Player", player_list, index=default_idx)
 
-stat_category = st.sidebar.selectbox("Stat Category", ["Points", "Rebounds", "Assists", "PRA", "3-Pointers Made"], index=3)
+stat_options = [
+    "Points", "Rebounds", "Assists", "PRA", "Reb + Ast",
+    "3-Pointers Made", "Turnovers", "Blocks", "Steals",
+    "FG Attempted", "3PT Attempted"
+]
+stat_category = st.sidebar.selectbox("Stat Category", stat_options, index=3)
 benchmark_value = st.sidebar.number_input("Benchmark Line", min_value=0.5, max_value=80.0, value=27.5, step=0.5)
 chart_window = st.sidebar.selectbox("Game Log Window (L5–Season)", ["L5", "L10", "L20", "2026-27 Season", "H2H vs Opp"], index=1)
 
@@ -186,8 +217,9 @@ else:
             loc_pra_m = (sub_loc["PRA"] / sub_loc["MIN_NUM"]).mean()
             loc_mult = float(np.clip(loc_pra_m / max(all_pra_m, 0.05), 0.95, 1.05))
 
+core_stats = ["PTS", "REB", "AST", "FG3M", "TOV", "BLK", "STL", "FGA", "FG3A"]
 on_off_notes = []
-stat_on_off = {"PTS": 1.0, "REB": 1.0, "AST": 1.0, "FG3M": 1.0}
+stat_on_off = {s: 1.0 for s in core_stats}
 combined_min_delta = 0.0
 p_tg = player_df[player_df["team_abbreviation"] == p_team]
 
@@ -201,10 +233,10 @@ for tm_full in injured_teammates:
             w = min(1.0, len(off_g) / 12.0)
             m_delta = (off_g["MIN_NUM"].mean() - on_g["MIN_NUM"].mean()) * w
             combined_min_delta += m_delta
-            for s in ["PTS", "REB", "AST", "FG3M"]:
+            for s in core_stats:
                 on_s = (on_g[s] / on_g["MIN_NUM"]).mean()
                 off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
-                stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.02)) - 1.0) * w, 0.85, 1.25))
+                stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.85, 1.25))
             on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
 
 combined_min_delta = float(np.clip(combined_min_delta, -3.5, 6.5))
@@ -213,19 +245,25 @@ auto_min = round((ewma_min + combined_min_delta) * 2) / 2
 projected_minutes = auto_min if override_minutes == 0.0 else override_minutes
 
 dvp_sub = dvp_df[(dvp_df["OPP_TEAM"] == o_clean) & (dvp_df["ARCHETYPE"] == p_arch)]
-dvp_m = {s: float(dvp_sub[f"{s}_DVP_MULT"].iloc[0]) if not dvp_sub.empty else 1.0 for s in ["PTS", "REB", "AST", "FG3M"]}
+dvp_m = {s: float(dvp_sub[f"{s}_DVP_MULT"].iloc[0]) if not dvp_sub.empty else 1.0 for s in core_stats}
 
-d_m = 1.0 + ((int(o_row["DEF_RANK"]) - 15.5) / 14.5) * 0.025
-r_m = 1.0 + ((int(o_row["REB_RANK"]) - 15.5) / 14.5) * 0.040
-a_m = 1.0 + ((int(o_row["AST_RANK"]) - 15.5) / 14.5) * 0.040
-t_m = 1.0 + ((int(o_row["FG3_RANK"]) - 15.5) / 14.5) * 0.045
+rk_mults = {
+    "PTS": 1.0 + ((int(o_row["DEF_RANK"]) - 15.5) / 14.5) * 0.025,
+    "REB": 1.0 + ((int(o_row["REB_RANK"]) - 15.5) / 14.5) * 0.040,
+    "AST": 1.0 + ((int(o_row["AST_RANK"]) - 15.5) / 14.5) * 0.040,
+    "FG3M": 1.0 + ((int(o_row["FG3_RANK"]) - 15.5) / 14.5) * 0.045,
+    "TOV": 1.0 + ((int(o_row["TOV_RANK"]) - 15.5) / 14.5) * 0.040,
+    "BLK": 1.0 + ((int(o_row["BLK_RANK"]) - 15.5) / 14.5) * 0.040,
+    "STL": 1.0 + ((int(o_row["STL_RANK"]) - 15.5) / 14.5) * 0.040,
+    "FGA": 1.0 + ((int(o_row["FGA_RANK"]) - 15.5) / 14.5) * 0.030,
+    "FG3A": 1.0 + ((int(o_row["FG3A_RANK"]) - 15.5) / 14.5) * 0.040,
+}
 
 base_context = env_mult * loc_mult * b2b_mult
+ctx_power = {"PTS": 1.0, "REB": 0.5, "AST": 0.8, "FG3M": 1.0, "TOV": 0.7, "BLK": 0.4, "STL": 0.6, "FGA": 0.9, "FG3A": 0.9}
 stat_mults = {
-    "PTS": base_context * stat_on_off["PTS"] * (0.5 * d_m + 0.5 * dvp_m["PTS"]),
-    "REB": (base_context ** 0.5) * stat_on_off["REB"] * (0.5 * r_m + 0.5 * dvp_m["REB"]),
-    "AST": (base_context ** 0.8) * stat_on_off["AST"] * (0.5 * a_m + 0.5 * dvp_m["AST"]),
-    "FG3M": base_context * stat_on_off["FG3M"] * (0.5 * t_m + 0.5 * dvp_m["FG3M"]),
+    s: (base_context ** ctx_power[s]) * stat_on_off[s] * (0.5 * rk_mults[s] + 0.5 * dvp_m[s])
+    for s in core_stats
 }
 
 N_SIMS = 30000
@@ -244,25 +282,24 @@ t_mins = np.clip(
 )
 
 rates_df, proj_rates, dispersion_r = pd.DataFrame(), {}, {}
-for stat in ["PTS", "REB", "AST", "FG3M"]:
+for stat in core_stats:
     per_min = player_df[stat] / player_df["MIN_NUM"]
     rates_df[stat] = per_min
-    proj_rates[stat] = max(0.002, float(per_min.ewm(span=12, adjust=False).mean().iloc[-1]) * stat_mults[stat])
+    proj_rates[stat] = max(0.001, float(per_min.ewm(span=12, adjust=False).mean().iloc[-1]) * stat_mults[stat])
     r36 = per_min * 36.0
-    m36 = max(0.5, float(r36.mean()))
+    m36 = max(0.25, float(r36.mean()))
     v36 = max(m36 * 1.20, float(r36.var()))
-    dispersion_r[stat] = float(np.clip((m36 ** 2) / (v36 - m36), 1.5, 60.0))
+    dispersion_r[stat] = float(np.clip((m36 ** 2) / (v36 - m36), 1.2, 60.0))
 
-core_stats = ["PTS", "REB", "AST", "FG3M"]
 clean_rates = rates_df[player_df["MIN_NUM"] >= 15.0] if len(rates_df[player_df["MIN_NUM"] >= 15.0]) >= 10 else rates_df
 corr_mat = clean_rates[core_stats].corr().fillna(0).to_numpy(copy=True)
 np.fill_diagonal(corr_mat, 1.0)
 eigvals, eigvecs = np.linalg.eigh(corr_mat)
 corr_mat = eigvecs @ np.diag(np.maximum(eigvals, 1e-4)) @ eigvecs.T
-u_corr = norm.cdf(rng.multivariate_normal(np.zeros(4), corr_mat, size=N_SIMS))
+u_corr = norm.cdf(rng.multivariate_normal(np.zeros(len(core_stats)), corr_mat, size=N_SIMS))
 
 sim_stats = {
-    stat: nbinom.ppf(u_corr[:, i], dispersion_r[stat], dispersion_r[stat] / (dispersion_r[stat] + np.maximum(0.05, t_mins * proj_rates[stat])))
+    stat: nbinom.ppf(u_corr[:, i], dispersion_r[stat], dispersion_r[stat] / (dispersion_r[stat] + np.maximum(0.02, t_mins * proj_rates[stat])))
     for i, stat in enumerate(core_stats)
 }
 
@@ -271,7 +308,13 @@ all_sims = {
     "Rebounds": sim_stats["REB"],
     "Assists": sim_stats["AST"],
     "PRA": sim_stats["PTS"] + sim_stats["REB"] + sim_stats["AST"],
-    "3-Pointers Made": sim_stats["FG3M"]
+    "Reb + Ast": sim_stats["REB"] + sim_stats["AST"],
+    "3-Pointers Made": sim_stats["FG3M"],
+    "Turnovers": sim_stats["TOV"],
+    "Blocks": sim_stats["BLK"],
+    "Steals": sim_stats["STL"],
+    "FG Attempted": sim_stats["FGA"],
+    "3PT Attempted": sim_stats["FG3A"],
 }
 p_sims = all_sims[stat_category]
 above_prob = np.mean(p_sims > benchmark_value) * 100.0
@@ -290,13 +333,20 @@ st.caption(f"Pace: {expected_game_pace:.1f} | Implied Team Pts: {implied_team_pt
 # Main Projection Table & Monte Carlo Chart
 col_left, col_right = st.columns([1.2, 1])
 
+table_specs = [
+    ("Points", "PTS"), ("Rebounds", "REB"), ("Assists", "AST"),
+    ("PRA", "PRA"), ("Reb + Ast", "RA"), ("3-Pointers Made", "FG3M"),
+    ("Turnovers", "TOV"), ("Blocks", "BLK"), ("Steals", "STL"),
+    ("FG Attempted", "FGA"), ("3PT Attempted", "FG3A")
+]
+
 with col_left:
     st.markdown("### 📊 Stat Projections")
     rows = []
-    for p_lbl, stat_key in [("Points", "PTS"), ("Rebounds", "REB"), ("Assists", "AST"), ("PRA", None), ("3-Pointers Made", "FG3M")]:
+    for p_lbl, stat_key in table_specs:
         sims = all_sims[p_lbl]
         p25, p50, p75 = np.percentile(sims, [25, 50, 75])
-        s_map = (player_df["PRA"] if p_lbl == "PRA" else player_df[stat_key]) / player_df["MIN_NUM"]
+        s_map = player_df[stat_key] / player_df["MIN_NUM"]
         rows.append({
             "Stat": p_lbl,
             "Szn/Min": round(float(s_map.mean()), 3),
@@ -309,7 +359,7 @@ with col_left:
 
 with col_right:
     st.markdown(f"### 📈 {stat_category} Sim Distribution")
-    fig, ax = plt.subplots(figsize=(7, 3.8))
+    fig, ax = plt.subplots(figsize=(7, 4.4))
     bins = np.arange(int(p_sims.min()), int(p_sims.max()) + 2) - 0.5
     ax.hist(p_sims, bins=bins, color="#38bdf8", edgecolor="#0f172a", alpha=0.85, density=True)
     ax.axvline(benchmark_value, color="#ef4444", linestyle="dashed", linewidth=2, label=f"Line ({benchmark_value})")
@@ -321,7 +371,7 @@ with col_right:
 # ==========================================
 # 4. OUTLIER-STYLE HISTORICAL BAR CHART & HIT RATES
 # ==========================================
-stat_col_map = {"Points": "PTS", "Rebounds": "REB", "Assists": "AST", "PRA": "PRA", "3-Pointers Made": "FG3M"}
+stat_col_map = dict(table_specs)
 target_col = stat_col_map[stat_category]
 p_hist = hist_df[hist_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
 
@@ -336,7 +386,6 @@ opp_lookup = opp_lookup[opp_lookup["team_abbreviation_x"] != opp_lookup["team_ab
 p_hist = p_hist.merge(opp_lookup, on=["game_id", "team_abbreviation"], how="left")
 p_hist["OPP_NORM"] = p_hist["DERIVED_OPP"].map(lambda x: norm_map.get(x, x))
 p_h2h = p_hist[p_hist["OPP_NORM"] == target_opp].copy()
-
 p_szn_27 = p_hist[p_hist["season"] == 2027].copy()
 
 window_map = {
@@ -380,10 +429,11 @@ if not chart_df.empty:
     ax_bar.axhline(benchmark_value, color="#f8fafc", linestyle="--", linewidth=1.8, zorder=4, label=f"Line: {benchmark_value}")
     ax_bar.grid(axis="y", color="#1e293b", linestyle="-", linewidth=0.7, zorder=0)
 
+    top_val = max(max(vals), benchmark_value, 1.0)
     for bar, v in zip(bars, vals):
         ax_bar.text(
             bar.get_x() + bar.get_width() / 2.0,
-            bar.get_height() + max(vals) * 0.025,
+            bar.get_height() + top_val * 0.025,
             f"{int(v)}",
             ha="center", va="bottom", color="#f8fafc", fontsize=8.5 if total_gp <= 25 else 6.5, fontweight="bold"
         )
@@ -391,7 +441,7 @@ if not chart_df.empty:
     ax_bar.set_xticks(x_pos)
     ax_bar.set_xticklabels(x_labels, color="#cbd5e1", fontsize=8 if total_gp <= 15 else 6.5, rotation=0 if total_gp <= 12 else 45)
     ax_bar.tick_params(axis="y", colors="#cbd5e1")
-    ax_bar.set_ylim(0, max(max(vals), benchmark_value) * 1.18)
+    ax_bar.set_ylim(0, top_val * 1.18)
     for spine in ["top", "right"]:
         ax_bar.spines[spine].set_visible(False)
     for spine in ["bottom", "left"]:
