@@ -254,7 +254,7 @@ for stat in ["PTS", "REB", "AST", "FG3M"]:
 
 core_stats = ["PTS", "REB", "AST", "FG3M"]
 clean_rates = rates_df[player_df["MIN_NUM"] >= 15.0] if len(rates_df[player_df["MIN_NUM"] >= 15.0]) >= 10 else rates_df
-corr_mat = clean_rates[core_stats].corr().fillna(0).values
+corr_mat = clean_rates[core_stats].corr().fillna(0).to_numpy(copy=True)
 np.fill_diagonal(corr_mat, 1.0)
 eigvals, eigvecs = np.linalg.eigh(corr_mat)
 corr_mat = eigvecs @ np.diag(np.maximum(eigvals, 1e-4)) @ eigvecs.T
