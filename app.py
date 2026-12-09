@@ -128,6 +128,7 @@ player_name = st.sidebar.selectbox("Select Player", player_list, index=default_i
 
 stat_category = st.sidebar.selectbox("Stat Category", ["Points", "Rebounds", "Assists", "PRA", "3-Pointers Made"], index=3)
 benchmark_value = st.sidebar.number_input("Benchmark Line", min_value=0.5, max_value=80.0, value=27.5, step=0.5)
+chart_window = st.sidebar.selectbox("Game Log Window (L5–Season)", ["L5", "L10", "L20", "2026-27 Season", "H2H vs Opp"], index=1)
 
 p_team = reg_df[reg_df["athlete_display_name"] == player_name]["team_abbreviation"].iloc[-1]
 teammates = sorted(reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] != player_name)]["athlete_display_name"].unique())
@@ -280,13 +281,13 @@ below_prob = np.mean(p_sims < benchmark_value) * 100.0
 st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
 c1, c2, c3, c4 = st.columns(4)
 c1.metric(f"Projected {stat_category}", f"{np.mean(p_sims):.2f}", f"Median: {int(np.median(p_sims))}")
-c2.metric(f"Above {benchmark_value}", f"{above_prob:.1f}%")
-c3.metric(f"Below {benchmark_value}", f"{below_prob:.1f}%")
+c2.metric(f"Sim Above {benchmark_value}", f"{above_prob:.1f}%")
+c3.metric(f"Sim Below {benchmark_value}", f"{below_prob:.1f}%")
 c4.metric("Projected Minutes", f"{projected_minutes:.1f}", f"Loc: {loc_mult:.2f}x")
 
 st.caption(f"Pace: {expected_game_pace:.1f} | Implied Team Pts: {implied_team_pts:.1f} | B2B: {is_b2b} | Positional DvP ({p_arch}): PTS {dvp_m['PTS']:.2f}x, REB {dvp_m['REB']:.2f}x, AST {dvp_m['AST']:.2f}x | Injuries: {', '.join(on_off_notes) if on_off_notes else 'None'}")
 
-# Main Projection Table & Chart Side-by-Side
+# Main Projection Table & Monte Carlo Chart
 col_left, col_right = st.columns([1.2, 1])
 
 with col_left:
@@ -307,7 +308,7 @@ with col_left:
     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
 with col_right:
-    st.markdown(f"### 📈 {stat_category} Distribution")
+    st.markdown(f"### 📈 {stat_category} Sim Distribution")
     fig, ax = plt.subplots(figsize=(7, 3.8))
     bins = np.arange(int(p_sims.min()), int(p_sims.max()) + 2) - 0.5
     ax.hist(p_sims, bins=bins, color="#38bdf8", edgecolor="#0f172a", alpha=0.85, density=True)
@@ -317,7 +318,9 @@ with col_right:
     ax.legend()
     st.pyplot(fig)
 
-# Historical Hit Rates & Matchup History
+# ==========================================
+# 4. OUTLIER-STYLE HISTORICAL BAR CHART & HIT RATES
+# ==========================================
 stat_col_map = {"Points": "PTS", "Rebounds": "REB", "Assists": "AST", "PRA": "PRA", "3-Pointers Made": "FG3M"}
 target_col = stat_col_map[stat_category]
 p_hist = hist_df[hist_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
@@ -334,37 +337,85 @@ p_hist = p_hist.merge(opp_lookup, on=["game_id", "team_abbreviation"], how="left
 p_hist["OPP_NORM"] = p_hist["DERIVED_OPP"].map(lambda x: norm_map.get(x, x))
 p_h2h = p_hist[p_hist["OPP_NORM"] == target_opp].copy()
 
-def calc_hit_stats(df_sub, label):
-    if df_sub.empty:
-        return {"Split": label, "Games": 0, "Above": 0, "Below": 0, "Push": 0, "Above %": "0.0%"}
-    vals = df_sub[target_col]
+p_szn_27 = p_hist[p_hist["season"] == 2027].copy()
+
+window_map = {
+    "L5": p_szn_27.tail(5),
+    "L10": p_szn_27.tail(10),
+    "L20": p_szn_27.tail(20),
+    "2026-27 Season": p_szn_27,
+    "H2H vs Opp": p_h2h
+}
+chart_df = window_map[chart_window].copy()
+
+st.markdown(f"### 🎯 Historical Prop Log — {chart_window} ({stat_category} vs {benchmark_value})")
+
+if not chart_df.empty:
+    vals = chart_df[target_col].values
     above_cnt = int((vals > benchmark_value).sum())
     below_cnt = int((vals < benchmark_value).sum())
     push_cnt = int((vals == benchmark_value).sum())
-    return {"Split": label, "Games": len(vals), "Above": above_cnt, "Below": below_cnt, "Push": push_cnt, "Above %": f"{(above_cnt / len(vals)) * 100.0:.1f}%"}
+    total_gp = len(vals)
+    hit_pct = (above_cnt / total_gp) * 100.0
+    win_avg = float(np.mean(vals))
 
-st.markdown(f"### 🎯 Historical Hit Rate ({stat_category} vs {benchmark_value})")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric(f"{chart_window} Hit Rate", f"{hit_pct:.1f}%", f"{above_cnt} of {total_gp} Games")
+    m2.metric(f"{chart_window} Average", f"{win_avg:.1f}", f"{win_avg - benchmark_value:+.1f} vs Line")
+    m3.metric("Overs / Unders", f"{above_cnt}W - {below_cnt}L", f"Pushes: {push_cnt}")
+    m4.metric("Avg Minutes", f"{chart_df['MIN_NUM'].mean():.1f} min")
+
+    fig_bar, ax_bar = plt.subplots(figsize=(11, 3.6))
+    fig_bar.patch.set_facecolor("#0e1117")
+    ax_bar.set_facecolor("#0e1117")
+
+    colors = ["#22c55e" if v > benchmark_value else ("#94a3b8" if v == benchmark_value else "#ef4444") for v in vals]
+    x_labels = [
+        f"{dt.strftime('%m/%d')}\nvs {opp if pd.notna(opp) else ''}"
+        for dt, opp in zip(chart_df["GAME_DT"], chart_df["DERIVED_OPP"])
+    ]
+    x_pos = np.arange(total_gp)
+    bars = ax_bar.bar(x_pos, vals, color=colors, width=0.62, edgecolor="#1e293b", zorder=3)
+
+    ax_bar.axhline(benchmark_value, color="#f8fafc", linestyle="--", linewidth=1.8, zorder=4, label=f"Line: {benchmark_value}")
+    ax_bar.grid(axis="y", color="#1e293b", linestyle="-", linewidth=0.7, zorder=0)
+
+    for bar, v in zip(bars, vals):
+        ax_bar.text(
+            bar.get_x() + bar.get_width() / 2.0,
+            bar.get_height() + max(vals) * 0.025,
+            f"{int(v)}",
+            ha="center", va="bottom", color="#f8fafc", fontsize=8.5 if total_gp <= 25 else 6.5, fontweight="bold"
+        )
+
+    ax_bar.set_xticks(x_pos)
+    ax_bar.set_xticklabels(x_labels, color="#cbd5e1", fontsize=8 if total_gp <= 15 else 6.5, rotation=0 if total_gp <= 12 else 45)
+    ax_bar.tick_params(axis="y", colors="#cbd5e1")
+    ax_bar.set_ylim(0, max(max(vals), benchmark_value) * 1.18)
+    for spine in ["top", "right"]:
+        ax_bar.spines[spine].set_visible(False)
+    for spine in ["bottom", "left"]:
+        ax_bar.spines[spine].set_color("#334155")
+
+    ax_bar.legend(loc="upper right", facecolor="#1e293b", edgecolor="#334155", labelcolor="#f8fafc")
+    st.pyplot(fig_bar)
+else:
+    st.info(f"No games found for {player_name} in window '{chart_window}'.")
+
+def calc_hit_stats(df_sub, label):
+    if df_sub.empty:
+        return {"Split": label, "Games": 0, "Above": 0, "Below": 0, "Push": 0, "Above %": "0.0%"}
+    vals_s = df_sub[target_col]
+    a_cnt = int((vals_s > benchmark_value).sum())
+    b_cnt = int((vals_s < benchmark_value).sum())
+    p_cnt = int((vals_s == benchmark_value).sum())
+    return {"Split": label, "Games": len(vals_s), "Above": a_cnt, "Below": b_cnt, "Push": p_cnt, "Above %": f"{(a_cnt / len(vals_s)) * 100.0:.1f}%"}
+
 hit_df = pd.DataFrame([
-    calc_hit_stats(player_df.tail(10), "Last 10 Games"),
-    calc_hit_stats(player_df, "2026-27 Season"),
+    calc_hit_stats(p_szn_27.tail(5), "Last 5 Games (L5)"),
+    calc_hit_stats(p_szn_27.tail(10), "Last 10 Games (L10)"),
+    calc_hit_stats(p_szn_27.tail(20), "Last 20 Games (L20)"),
+    calc_hit_stats(p_szn_27, "2026-27 Season"),
     calc_hit_stats(p_h2h, f"vs {o_clean} (2025-27)")
 ])
 st.dataframe(hit_df, use_container_width=True, hide_index=True)
-
-tab1, tab2 = st.tabs(["🕒 Last 5 Games", f"⚔️ Head-to-Head vs {o_clean} ({len(p_h2h)} GP)"])
-with tab1:
-    p_hist["DATE"] = p_hist["GAME_DT"].dt.strftime("%Y-%m-%d")
-    l5 = p_hist.tail(5)[["DATE", "team_abbreviation", "DERIVED_OPP", "MIN_NUM", "PTS", "REB", "AST", "PRA", "FG3M"]].copy()
-    l5.columns = ["Date", "Team", "Opp", "MIN", "PTS", "REB", "AST", "PRA", "3PM"]
-    l5["MIN"] = l5["MIN"].round(1)
-    st.dataframe(l5, use_container_width=True, hide_index=True)
-
-with tab2:
-    if not p_h2h.empty:
-        p_h2h["DATE"] = p_h2h["GAME_DT"].dt.strftime("%Y-%m-%d")
-        h2h_disp = p_h2h[["DATE", "home_away", "MIN_NUM", "PTS", "REB", "AST", "PRA", "FG3M"]].copy()
-        h2h_disp.columns = ["Date", "Loc", "MIN", "PTS", "REB", "AST", "PRA", "3PM"]
-        h2h_disp["MIN"] = h2h_disp["MIN"].round(1)
-        st.dataframe(h2h_disp, use_container_width=True, hide_index=True)
-    else:
-        st.info(f"No games recorded vs {o_clean} in the 2025–2027 dataset.")
