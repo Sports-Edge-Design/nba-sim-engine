@@ -33,7 +33,6 @@ def load_nba_data():
         ("STL", "steals"),
         ("FGA", "field_goals_attempted"),
         ("FG3A", "three_point_field_goals_attempted"),
-        ("FTM",  "free_throw_attempts")
     ]
     for col, src in raw_map:
         hist[col] = pd.to_numeric(hist[src], errors="coerce").fillna(0)
