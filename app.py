@@ -7,21 +7,21 @@ import plotly.graph_objects as go
 import streamlit as st
 from scipy.stats import norm, nbinom
 
-st.set_page_config(page_title="NBA Monte Carlo Engine", page_icon="🏀", layout="centered")
+st.set_page_config(page_title="NBA Monte Carlo Engine", page_icon="🏀", layout="wide")
 
-# Sleek mobile-card styling so it never stretches too wide on desktop or phone
+# Responsive styling: fills laptop screens cleanly (up to 960px) while scaling down naturally on mobile
 st.markdown(
     """
     <style>
     .block-container {
-        max-width: 540px !important;
-        padding-top: 1.5rem !important;
+        max-width: 960px !important;
+        width: 95% !important;
+        margin: 0 auto !important;
+        padding-top: 1.75rem !important;
         padding-bottom: 3rem !important;
-        padding-left: 1rem !important;
-        padding-right: 1rem !important;
     }
     div[data-testid="stMetricValue"] {
-        font-size: 1.35rem !important;
+        font-size: 1.55rem !important;
     }
     </style>
     """,
@@ -538,15 +538,15 @@ p_sims = all_sims[stat_category]
 above_prob = np.mean(p_sims > benchmark_value) * 100.0
 below_prob = np.mean(p_sims < benchmark_value) * 100.0
 
-# Mobile Card Header
+# Header
 matchup_display = game_info["matchup"] if override_opponent == "AUTO" else f"{p_team} vs {o_clean}"
 date_display = game_info["date_label"] if override_opponent == "AUTO" else f"Override ({game_info['date_label']})"
 
-st.markdown(f"### 🏀 {player_name} · `{p_team}` ({p_arch}, {loc_str})")
+st.markdown(f"## 🏀 {player_name} · `{p_team}` ({p_arch}, {loc_str})")
 st.caption(f"**{matchup_display}** • {date_display} • Spread **{expected_margin:+.1f}** • O/U **{expected_total:.1f}**")
 
 # ==========================================
-# PAGE 1: COMPACT MOBILE STATS & PROPS CARD
+# PAGE 1: STATS & PROPS CARD
 # ==========================================
 if st.session_state.active_page == "stats":
     if restriction_flag:
@@ -554,7 +554,7 @@ if st.session_state.active_page == "stats":
     elif restriction_reason:
         st.warning(f"🩹 **Status:** {restriction_reason}")
 
-    # Compact 4-Metric Row
+    # 4-Metric Row
     c1, c2, c3, c4 = st.columns(4)
     c1.metric(f"Proj {stat_category}", f"{np.mean(p_sims):.1f}", f"Med {int(np.median(p_sims))}")
     c2.metric(f"Over {benchmark_value}", f"{above_prob:.1f}%")
@@ -608,7 +608,7 @@ if st.session_state.active_page == "stats":
     s5.metric("SZN", quick_pct(p_szn_27))
 
     # ==========================================
-    # MOBILE OUTLIER-STYLE TALL BAR CHART
+    # RESPONSIVE OUTLIER-STYLE BAR CHART
     # ==========================================
     if not chart_df.empty:
         vals = chart_df[target_col].values
@@ -616,10 +616,9 @@ if st.session_state.active_page == "stats":
         usg_vals = chart_df["USG_PCT"].values
         total_gp = len(vals)
 
-        # Mint green (#4ade80) for Over, Coral red (#f87171) for Under
         colors = ["#4ade80" if v > benchmark_value else ("#94a3b8" if v == benchmark_value else "#f87171") for v in vals]
         x_labels = [
-            f"{dt.strftime('%-m/%-d') if hasattr(dt, 'strftime') else ''}<br>vs<br>{opp if pd.notna(opp) else ''}"
+            f"{dt.strftime('%-m/%-d') if hasattr(dt, 'strftime') else ''}<br>vs {opp if pd.notna(opp) else ''}"
             for dt, opp in zip(chart_df["GAME_DT"], chart_df["DERIVED_OPP"])
         ]
         short_dates = [dt.strftime("%m/%d") for dt in chart_df["GAME_DT"]]
@@ -630,7 +629,6 @@ if st.session_state.active_page == "stats":
 
         fig_bar = go.Figure()
 
-        # Subtle green zone above line & red zone below line (like Outlier mobile app)
         fig_bar.add_hrect(
             y0=benchmark_value, y1=y_ceiling,
             fillcolor="rgba(74, 222, 128, 0.06)", line_width=0, layer="below"
@@ -649,7 +647,7 @@ if st.session_state.active_page == "stats":
                 text=[f"{int(v)}" for v in vals],
                 textposition="outside",
                 cliponaxis=False,
-                textfont=dict(color="#f8fafc", size=11 if total_gp <= 12 else 8.5, family="Arial Black"),
+                textfont=dict(color="#f8fafc", size=12 if total_gp <= 12 else 9, family="Arial Black"),
                 customdata=np.column_stack([short_dates, opps_clean, mins_vals, usg_vals]),
                 hovertemplate=(
                     "<b>%{customdata[0]} vs %{customdata[1]} · %{y}</b><br>"
@@ -659,7 +657,6 @@ if st.session_state.active_page == "stats":
             )
         )
 
-        # Clean horizontal line with compact right-side value label
         fig_bar.add_hline(
             y=benchmark_value,
             line_dash="solid",
@@ -667,44 +664,44 @@ if st.session_state.active_page == "stats":
             line_width=1.5,
             annotation_text=f"<b>{benchmark_value}</b>",
             annotation_position="right",
-            annotation_font=dict(color="#f8fafc", size=11),
+            annotation_font=dict(color="#f8fafc", size=12),
             annotation_bgcolor="rgba(15, 23, 42, 0.85)",
-            annotation_borderpad=2
+            annotation_borderpad=3
         )
 
         fig_bar.update_layout(
             template="plotly_dark",
             paper_bgcolor="#0e1117",
             plot_bgcolor="#0e1117",
-            height=390,
-            bargap=0.22,
-            margin=dict(l=12, r=36, t=24, b=52),
+            height=430,
+            bargap=0.25,
+            margin=dict(l=16, r=42, t=28, b=52),
             hovermode="closest",
             dragmode=False,
             hoverlabel=dict(
                 bgcolor="#1e293b",
                 bordercolor="#475569",
-                font=dict(color="#f8fafc", size=11)
+                font=dict(color="#f8fafc", size=12)
             ),
             showlegend=False,
             xaxis=dict(
                 showgrid=False,
                 showspikes=False,
-                tickangle=0 if total_gp <= 12 else -45,
-                tickfont=dict(color="#cbd5e1", size=10 if total_gp <= 12 else 8)
+                tickangle=0 if total_gp <= 15 else -45,
+                tickfont=dict(color="#cbd5e1", size=11 if total_gp <= 15 else 9)
             ),
             yaxis=dict(
                 range=[0, y_ceiling],
                 gridcolor="rgba(255,255,255,0.06)",
                 zerolinecolor="rgba(255,255,255,0.12)",
                 showspikes=False,
-                tickfont=dict(color="#94a3b8", size=10)
+                tickfont=dict(color="#94a3b8", size=11)
             )
         )
 
         st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
 
-        # Supporting Stats Strip right beneath the graph (like Outlier's Supporting Stats)
+        # Supporting Stats Strip right beneath the graph
         st.markdown("**Supporting Stats** (`" + chart_window + "` Avg)")
         sup1, sup2, sup3, sup4 = st.columns(4)
         sup1.metric("Minutes", f"{chart_df['MIN_NUM'].mean():.1f}")
@@ -714,7 +711,7 @@ if st.session_state.active_page == "stats":
     else:
         st.info(f"No games found for {player_name} in window '{chart_window}'.")
 
-    # Expandable Full Stat Table & Sim Distribution (keeps main view clean & compact)
+    # Expandable Full Stat Table & Sim Distribution
     with st.expander("📊 Full Stat Projections & Monte Carlo Distribution"):
         rows = []
         for p_lbl, stat_key in table_specs:
@@ -738,11 +735,11 @@ if st.session_state.active_page == "stats":
         fig_sim.add_vline(x=benchmark_value, line_dash="dash", line_color="#f87171")
         fig_sim.update_layout(
             template="plotly_dark", paper_bgcolor="#0e1117", plot_bgcolor="#0e1117",
-            height=240, margin=dict(l=10, r=10, t=15, b=25), hovermode="closest", dragmode=False
+            height=260, margin=dict(l=10, r=10, t=15, b=25), hovermode="closest", dragmode=False
         )
         st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
 
-    # Bottom Mobile Navigation Bar
+    # Bottom Navigation Bar
     st.markdown("---")
     inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
     b_col1, b_col2 = st.columns(2)
