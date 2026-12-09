@@ -781,7 +781,7 @@ if st.session_state.active_page == "stats":
             template="plotly_dark",
             paper_bgcolor="#0e1117",
             plot_bgcolor="#0e1117",
-            height=420,
+            height=1000,
             bargap=0.26,
             margin=dict(l=16, r=20, t=28, b=48),
             hovermode="closest",
