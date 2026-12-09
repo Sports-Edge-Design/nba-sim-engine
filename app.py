@@ -14,7 +14,7 @@ st.markdown(
     """
     <style>
     .block-container {
-        max-width: 1220px !important;
+        max-width: 1400px !important;
         width: 96% !important;
         margin: 0 auto !important;
         padding-top: 1.5rem !important;
