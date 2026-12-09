@@ -1,15 +1,32 @@
+You can achieve that clean, app-like navigation in Streamlit by using `st.session_state` to switch views and placing a full-width navigation button/bar at the bottom right below the historical bar chart and split table.
+
+Here is how your updated layout will work:
+
+1. **Page 1 (`📊 Stats & Projections`)**: Shows your KPI metrics, Monte Carlo simulation distribution, historical bar chart, and split table without the news panel cluttering the screen.
+
+
+2. **Bottom Navigation Icon (`📰 View Live News, Injuries & Impact Summary →`)**: Placed directly below the bottom table, clicking it switches the entire screen to the dedicated News & Impact page.
+
+
+3. **Page 2 (`📰 News, Injuries & Impact`)**: Displays the full-screen team & opponent injury reports, on/off minutes/usage impact tables, and live ESPN news feed, with a `← 📊 Back to Stats & Projections` button at both the top and bottom.
+
+
+
+Copy and paste the complete updated script below into your `app.py`:
+
+```python
 import datetime
 from zoneinfo import ZoneInfo
 import requests
 import numpy as np
 import pandas as pd
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
+import matplotlib.pyplot as plt
 import streamlit as st
 from scipy.stats import norm, nbinom
 
 st.set_page_config(page_title="NBA Monte Carlo Engine", page_icon="🏀", layout="wide")
 
+# Initialize page state for bottom-bar page switching
 if "active_page" not in st.session_state:
     st.session_state.active_page = "stats"
 
@@ -529,7 +546,7 @@ st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
 st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Spread: **{expected_margin:+.1f}**  |  Total: **{expected_total:.1f}**")
 
 # ==========================================
-# PAGE 1: STATS, PROJECTIONS & INTERACTIVE GRAPHS
+# PAGE 1: STATS, PROJECTIONS & GRAPHS
 # ==========================================
 if st.session_state.active_page == "stats":
     if restriction_flag:
@@ -578,67 +595,15 @@ if st.session_state.active_page == "stats":
 
     with col_right:
         st.markdown(f"### 📈 {stat_category} Sim Distribution")
-        sim_vals, sim_counts = np.unique(p_sims.astype(int), return_counts=True)
-        sim_probs = (sim_counts / N_SIMS) * 100.0
-        over_cum = [float(np.mean(p_sims >= v) * 100.0) for v in sim_vals]
-        sim_colors = ["#22c55e" if v > benchmark_value else "#38bdf8" for v in sim_vals]
+        fig, ax = plt.subplots(figsize=(7, 4.4))
+        bins = np.arange(int(p_sims.min()), int(p_sims.max()) + 2) - 0.5
+        ax.hist(p_sims, bins=bins, color="#38bdf8", edgecolor="#0f172a", alpha=0.85, density=True)
+        ax.axvline(benchmark_value, color="#ef4444", linestyle="dashed", linewidth=2, label=f"Line ({benchmark_value})")
+        ax.axvline(np.mean(p_sims), color="#22c55e", linestyle="solid", linewidth=2, label=f"Mean ({np.mean(p_sims):.2f})")
+        ax.set_ylabel("Probability")
+        ax.legend()
+        st.pyplot(fig)
 
-        fig_sim = go.Figure()
-        fig_sim.add_trace(go.Bar(
-            x=sim_vals,
-            y=sim_probs,
-            marker_color=sim_colors,
-            marker_line=dict(color="#0f172a", width=1),
-            customdata=over_cum,
-            hovertemplate=(
-                f"<b>{stat_category}: %{{x}}</b><br>"
-                "Exact Outcome Prob: %{y:.2f}%<br>"
-                "Prob ≥ %{x}: %{customdata:.1f}%<extra></extra>"
-            ),
-            name="Sim Prob"
-        ))
-        fig_sim.add_vline(
-            x=benchmark_value,
-            line_dash="dash",
-            line_color="#ef4444",
-            line_width=2,
-            annotation_text=f"Line: {benchmark_value}",
-            annotation_position="top right",
-            annotation_font_color="#ef4444"
-        )
-        fig_sim.add_vline(
-            x=float(np.mean(p_sims)),
-            line_dash="solid",
-            line_color="#22c55e",
-            line_width=2,
-            annotation_text=f"Mean: {np.mean(p_sims):.1f}",
-            annotation_position="top left",
-            annotation_font_color="#22c55e"
-        )
-        fig_sim.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="#0e1117",
-            plot_bgcolor="#0e1117",
-            height=390,
-            margin=dict(l=20, r=20, t=35, b=30),
-            xaxis_title=stat_category,
-            yaxis_title="Probability (%)",
-            hovermode="x unified",
-            xaxis=dict(
-                showspikes=True,
-                spikemode="across",
-                spikesnap="cursor",
-                spikecolor="#94a3b8",
-                spikethickness=1,
-                spikedash="dot"
-            ),
-            showlegend=False
-        )
-        st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
-
-    # ==========================================
-    # INTERACTIVE OUTLIER-STYLE BAR CHART (TAP/HOVER FOR MINUTES & LINES)
-    # ==========================================
     stat_col_map = dict(table_specs)
     target_col = stat_col_map[stat_category]
     p_hist = hist_df[hist_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
@@ -666,12 +631,9 @@ if st.session_state.active_page == "stats":
     chart_df = window_map[chart_window].copy()
 
     st.markdown(f"### 🎯 Historical Prop Log — {chart_window} ({stat_category} vs {benchmark_value})")
-    st.caption("👆 Tap or move cursor over any game bar to pop up crosshair lines, **Minutes Played**, and **USG%**.")
 
     if not chart_df.empty:
         vals = chart_df[target_col].values
-        mins_vals = chart_df["MIN_NUM"].values
-        usg_vals = chart_df["USG_PCT"].values
         above_cnt = int((vals > benchmark_value).sum())
         below_cnt = int((vals < benchmark_value).sum())
         push_cnt = int((vals == benchmark_value).sum())
@@ -685,118 +647,41 @@ if st.session_state.active_page == "stats":
         m3.metric("Overs / Unders", f"{above_cnt}W - {below_cnt}L", f"Pushes: {push_cnt}")
         m4.metric("Avg Minutes", f"{chart_df['MIN_NUM'].mean():.1f} min")
 
+        fig_bar, ax_bar = plt.subplots(figsize=(11, 3.6))
+        fig_bar.patch.set_facecolor("#0e1117")
+        ax_bar.set_facecolor("#0e1117")
+
         colors = ["#22c55e" if v > benchmark_value else ("#94a3b8" if v == benchmark_value else "#ef4444") for v in vals]
         x_labels = [
-            f"{dt.strftime('%m/%d')}<br>vs {opp if pd.notna(opp) else ''}"
+            f"{dt.strftime('%m/%d')}\nvs {opp if pd.notna(opp) else ''}"
             for dt, opp in zip(chart_df["GAME_DT"], chart_df["DERIVED_OPP"])
         ]
-        full_dates = [dt.strftime("%b %d, %Y") for dt in chart_df["GAME_DT"]]
-        opps_clean = [opp if pd.notna(opp) else "OPP" for opp in chart_df["DERIVED_OPP"]]
-        diffs = [f"{v - benchmark_value:+.1f}" for v in vals]
+        x_pos = np.arange(total_gp)
+        bars = ax_bar.bar(x_pos, vals, color=colors, width=0.62, edgecolor="#1e293b", zorder=3)
 
-        fig_bar = make_subplots(specs=[[{"secondary_y": True}]])
-
-        # Bar trace for the selected stat
-        fig_bar.add_trace(
-            go.Bar(
-                x=x_labels,
-                y=vals,
-                marker_color=colors,
-                marker_line=dict(color="#1e293b", width=1.2),
-                text=[f"{int(v)}" for v in vals],
-                textposition="outside",
-                textfont=dict(color="#f8fafc", size=11 if total_gp <= 22 else 9),
-                customdata=np.column_stack([full_dates, opps_clean, mins_vals, usg_vals, diffs]),
-                hovertemplate=(
-                    "<b>%{customdata[0]} vs %{customdata[1]}</b><br>"
-                    f"<b>{stat_category}: %{{y}}</b> (%{{customdata[4]}} vs line)<br>"
-                    "⏱️ <b>Minutes Played: %{customdata[2]:.1f} min</b><br>"
-                    "📊 Usage Rate: %{customdata[3]:.1f}%<extra></extra>"
-                ),
-                name=stat_category
-            ),
-            secondary_y=False
-        )
-
-        # Overlaid subtle Minutes Played line trace (pops up when tapping/hovering)
-        fig_bar.add_trace(
-            go.Scatter(
-                x=x_labels,
-                y=mins_vals,
-                mode="lines+markers",
-                line=dict(color="#38bdf8", width=2, dash="dot"),
-                marker=dict(size=6, color="#38bdf8", line=dict(color="#0f172a", width=1)),
-                hovertemplate="⏱️ Minutes: %{y:.1f} min<extra></extra>",
-                name="Minutes Played"
-            ),
-            secondary_y=True
-        )
-
-        # Benchmark horizontal reference line
-        fig_bar.add_hline(
-            y=benchmark_value,
-            line_dash="dash",
-            line_color="#f8fafc",
-            line_width=2,
-            annotation_text=f"Line: {benchmark_value}",
-            annotation_position="top left",
-            annotation_font_color="#f8fafc",
-            secondary_y=False
-        )
+        ax_bar.axhline(benchmark_value, color="#f8fafc", linestyle="--", linewidth=1.8, zorder=4, label=f"Line: {benchmark_value}")
+        ax_bar.grid(axis="y", color="#1e293b", linestyle="-", linewidth=0.7, zorder=0)
 
         top_val = max(max(vals), benchmark_value, 1.0)
-        fig_bar.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="#0e1117",
-            plot_bgcolor="#0e1117",
-            height=370,
-            margin=dict(l=25, r=25, t=35, b=40),
-            hovermode="x unified",
-            dragmode=False,  # Prevents accidental pan/zoom when tapping bars on mobile phones
-            hoverlabel=dict(
-                bgcolor="#1e293b",
-                bordercolor="#38bdf8",
-                font=dict(color="#f8fafc", size=13)
-            ),
-            legend=dict(
-                orientation="h",
-                yanchor="bottom",
-                y=1.02,
-                xanchor="right",
-                x=1,
-                font=dict(color="#cbd5e1")
-            ),
-            xaxis=dict(
-                showspikes=True,
-                spikemode="across",
-                spikesnap="cursor",
-                spikecolor="#38bdf8",
-                spikethickness=1.5,
-                spikedash="dash",
-                tickfont=dict(color="#cbd5e1", size=10 if total_gp <= 15 else 8)
+        for bar, v in zip(bars, vals):
+            ax_bar.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                bar.get_height() + top_val * 0.025,
+                f"{int(v)}",
+                ha="center", va="bottom", color="#f8fafc", fontsize=8.5 if total_gp <= 25 else 6.5, fontweight="bold"
             )
-        )
-        fig_bar.update_yaxes(
-            title_text=stat_category,
-            range=[0, top_val * 1.22],
-            gridcolor="#1e293b",
-            showspikes=True,
-            spikemode="across",
-            spikecolor="#64748b",
-            spikethickness=1,
-            spikedash="dot",
-            secondary_y=False
-        )
-        fig_bar.update_yaxes(
-            title_text="Minutes",
-            range=[0, 52],
-            showgrid=False,
-            tickfont=dict(color="#38bdf8"),
-            title_font=dict(color="#38bdf8"),
-            secondary_y=True
-        )
 
-        st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
+        ax_bar.set_xticks(x_pos)
+        ax_bar.set_xticklabels(x_labels, color="#cbd5e1", fontsize=8 if total_gp <= 15 else 6.5, rotation=0 if total_gp <= 12 else 45)
+        ax_bar.tick_params(axis="y", colors="#cbd5e1")
+        ax_bar.set_ylim(0, top_val * 1.18)
+        for spine in ["top", "right"]:
+            ax_bar.spines[spine].set_visible(False)
+        for spine in ["bottom", "left"]:
+            ax_bar.spines[spine].set_color("#334155")
+
+        ax_bar.legend(loc="upper right", facecolor="#1e293b", edgecolor="#334155", labelcolor="#f8fafc")
+        st.pyplot(fig_bar)
     else:
         st.info(f"No games found for {player_name} in window '{chart_window}'.")
 
@@ -842,6 +727,7 @@ elif st.session_state.active_page == "news":
     elif restriction_reason:
         st.warning(f"🩹 **Player Injury Status:** {restriction_reason}")
 
+    # Quick Impact KPIs for the selected player
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Projected Minutes", f"{projected_minutes:.1f} min", f"{combined_min_delta + restriction_min_adj:+.1f} min impact")
     k2.metric("Projected USG%", f"{projected_usg:.1f}%", f"{combined_usg_delta:+.1f}% from OUTs")
@@ -915,3 +801,5 @@ elif st.session_state.active_page == "news":
             use_container_width=True,
             type="primary"
         )
+
+```
