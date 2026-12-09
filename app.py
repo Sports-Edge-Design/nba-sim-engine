@@ -34,15 +34,38 @@ def load_nba_data():
         ("STL", "steals"),
         ("FGA", "field_goals_attempted"),
         ("FG3A", "three_point_field_goals_attempted"),
+        ("FTA", "free_throws_attempted"),
+        ("OREB", "offensive_rebounds"),
     ]
     for col, src in raw_map:
         hist[col] = pd.to_numeric(hist[src], errors="coerce").fillna(0)
         
     hist["PRA"] = hist["PTS"] + hist["REB"] + hist["AST"]
     hist["RA"] = hist["REB"] + hist["AST"]
+    hist["FG2A"] = np.maximum(hist["FGA"] - hist["FG3A"], 0)
     hist["MIN_NUM"] = pd.to_numeric(hist["minutes"], errors="coerce")
     hist["GAME_DT"] = pd.to_datetime(hist["game_date"])
     hist = hist.sort_values(["athlete_display_name", "GAME_DT"]).reset_index(drop=True)
+
+    # Calculate True NBA Usage Rate (USG%) per game using team totals
+    team_game_totals = hist.groupby(["game_id", "team_abbreviation"], as_index=False).agg(
+        TM_MIN=("MIN_NUM", "sum"),
+        TM_FGA=("FGA", "sum"),
+        TM_FTA=("FTA", "sum"),
+        TM_TOV=("TOV", "sum"),
+    )
+    hist = hist.merge(team_game_totals, on=["game_id", "team_abbreviation"], how="left")
+    player_poss_used = hist["FGA"] + 0.44 * hist["FTA"] + hist["TOV"]
+    team_poss_used = np.maximum(hist["TM_FGA"] + 0.44 * hist["TM_FTA"] + hist["TM_TOV"], 1.0)
+    hist["USG_PCT"] = np.clip(
+        100.0 * (player_poss_used * (hist["TM_MIN"] / 5.0)) / (np.maximum(hist["MIN_NUM"], 1.0) * team_poss_used),
+        5.0, 50.0
+    )
+    hist["TS_PCT"] = np.where(
+        (hist["FGA"] + 0.44 * hist["FTA"]) > 0,
+        100.0 * hist["PTS"] / (2.0 * (hist["FGA"] + 0.44 * hist["FTA"])),
+        0.0
+    )
 
     reg = hist[hist["season"] == 2027].copy()
 
@@ -56,8 +79,8 @@ def load_nba_data():
 
     tg = reg.groupby(["game_id", "team_abbreviation"], as_index=False).agg(
         PTS=("PTS", "sum"), REB=("REB", "sum"), AST=("AST", "sum"), FG3M=("FG3M", "sum"),
-        FGA=("FGA", "sum"), FTA=("free_throws_attempted", "sum"),
-        OREB=("offensive_rebounds", "sum"), TOV=("TOV", "sum"),
+        FGA=("FGA", "sum"), FTA=("FTA", "sum"),
+        OREB=("OREB", "sum"), TOV=("TOV", "sum"),
         BLK=("BLK", "sum"), STL=("STL", "sum"), FG3A=("FG3A", "sum")
     )
     tg["POSS"] = tg["FGA"] + 0.44 * tg["FTA"] - tg["OREB"] + tg["TOV"]
@@ -118,7 +141,6 @@ def load_nba_data():
 
 @st.cache_data(ttl=900, show_spinner="Fetching upcoming NBA schedule & odds...")
 def get_upcoming_slate(days_ahead=7):
-    # Keep abbreviations aligned with sportsdataverse parquet files
     abbr_fix = {"GSW": "GS", "NYK": "NY", "SAS": "SA", "NOP": "NO", "UTA": "UTAH", "WAS": "WSH"}
     slate = {}
     et_tz = ZoneInfo("America/New_York")
@@ -133,7 +155,6 @@ def get_upcoming_slate(days_ahead=7):
             for ev in data.get("events", []):
                 comp = ev["competitions"][0]
                 status_state = comp.get("status", {}).get("type", {}).get("state", "pre")
-                # Skip completed games so we always grab the team's NEXT unplayed/live game
                 if status_state == "post":
                     continue
 
@@ -142,7 +163,6 @@ def get_upcoming_slate(days_ahead=7):
                 h_a = abbr_fix.get(home["team"]["abbreviation"], home["team"]["abbreviation"])
                 a_a = abbr_fix.get(away["team"]["abbreviation"], away["team"]["abbreviation"])
 
-                # Parse start time into ET
                 raw_date = ev.get("date", "")
                 try:
                     game_dt_et = datetime.datetime.fromisoformat(raw_date.replace("Z", "+00:00")).astimezone(et_tz)
@@ -158,30 +178,85 @@ def get_upcoming_slate(days_ahead=7):
                     if odds_l else (0.0, 224.0)
                 )
 
-                # Only store the FIRST upcoming game found for each team
                 if h_a not in slate:
                     slate[h_a] = {
-                        "opp": a_a,
-                        "spread": sp_h,
-                        "total": ou,
-                        "home": True,
-                        "date_label": date_label,
-                        "game_date": game_date_norm,
-                        "matchup": f"{a_a} @ {h_a}"
+                        "opp": a_a, "spread": sp_h, "total": ou, "home": True,
+                        "date_label": date_label, "game_date": game_date_norm, "matchup": f"{a_a} @ {h_a}"
                     }
                 if a_a not in slate:
                     slate[a_a] = {
-                        "opp": h_a,
-                        "spread": -sp_h,
-                        "total": ou,
-                        "home": False,
-                        "date_label": date_label,
-                        "game_date": game_date_norm,
-                        "matchup": f"{a_a} @ {h_a}"
+                        "opp": h_a, "spread": -sp_h, "total": ou, "home": False,
+                        "date_label": date_label, "game_date": game_date_norm, "matchup": f"{a_a} @ {h_a}"
                     }
         except Exception:
             continue
     return slate
+
+
+@st.cache_data(ttl=600, show_spinner="Fetching live NBA injury report & news...")
+def get_live_injuries_and_news():
+    abbr_fix = {"GSW": "GS", "NYK": "NY", "SAS": "SA", "NOP": "NO", "UTA": "UTAH", "WAS": "WSH"}
+    injuries_by_team = {}
+    news_items = []
+
+    # 1. Live ESPN League-Wide Injury Report
+    try:
+        inj_url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
+        inj_data = requests.get(inj_url, timeout=6).json()
+        for team_entry in inj_data.get("injuries", []):
+            raw_abbr = team_entry.get("team", {}).get("abbreviation", "")
+            team_abbr = abbr_fix.get(raw_abbr, raw_abbr)
+            team_list = []
+            for item in team_entry.get("injuries", []):
+                athlete = item.get("athlete", {})
+                name = athlete.get("displayName", "")
+                status = item.get("status", "Unknown")
+                short_comment = item.get("shortComment", "") or item.get("longComment", "")
+                details = item.get("details", {})
+                inj_type = details.get("type", "")
+                return_date = details.get("returnDate", "")
+                if name:
+                    team_list.append({
+                        "name": name,
+                        "status": status,
+                        "type": inj_type,
+                        "return_date": return_date,
+                        "comment": short_comment
+                    })
+            if team_abbr:
+                injuries_by_team[team_abbr] = team_list
+    except Exception:
+        pass
+
+    # 2. Live ESPN NBA News Feed
+    try:
+        news_url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/news?limit=40"
+        news_data = requests.get(news_url, timeout=6).json()
+        for art in news_data.get("articles", []):
+            headline = art.get("headline", "")
+            desc = art.get("description", "")
+            published = art.get("published", "")
+            cats = art.get("categories", [])
+            tags = set()
+            for c in cats:
+                if c.get("type") == "team":
+                    t_abbr = c.get("team", {}).get("abbreviation", "")
+                    if t_abbr:
+                        tags.add(abbr_fix.get(t_abbr, t_abbr))
+                elif c.get("type") == "athlete":
+                    a_name = c.get("athlete", {}).get("description", "")
+                    if a_name:
+                        tags.add(a_name)
+            news_items.append({
+                "headline": headline,
+                "description": desc,
+                "published": published,
+                "tags": tags
+            })
+    except Exception:
+        pass
+
+    return injuries_by_team, news_items
 
 
 # ==========================================
@@ -189,6 +264,7 @@ def get_upcoming_slate(days_ahead=7):
 # ==========================================
 reg_df, hist_df, ts_df, dvp_df = load_nba_data()
 slate = get_upcoming_slate()
+injuries_map, live_news = get_live_injuries_and_news()
 
 st.sidebar.header("⚙️ Simulation Controls")
 player_list = sorted(reg_df["athlete_display_name"].unique())
@@ -206,7 +282,20 @@ chart_window = st.sidebar.selectbox("Game Log Window (L5–Season)", ["L5", "L10
 
 p_team = reg_df[reg_df["athlete_display_name"] == player_name]["team_abbreviation"].iloc[-1]
 teammates = sorted(reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] != player_name)]["athlete_display_name"].unique())
-injured_teammates = st.sidebar.multiselect("Injured Teammates (OUT)", teammates)
+
+# Auto-detect OUT teammates from ESPN live injury report
+team_injuries = injuries_map.get(p_team, [])
+auto_out_teammates = [
+    inj["name"] for inj in team_injuries
+    if inj["name"] in teammates and inj["status"].lower() in ["out", "suspension", "inactive"]
+]
+
+injured_teammates = st.sidebar.multiselect(
+    "Injured Teammates (OUT - Auto-Synced)",
+    options=teammates,
+    default=auto_out_teammates,
+    key=f"inj_{p_team}_{player_name}"
+)
 
 st.sidebar.subheader("Matchup Overrides")
 opp_options = ["AUTO"] + sorted(ts_df["team_abbreviation"].unique())
@@ -218,7 +307,7 @@ override_spread = st.sidebar.number_input("Spread Override (999 = Auto)", value=
 override_total = st.sidebar.number_input("Total Override (0 = Auto)", value=0.0, step=0.5)
 
 # ==========================================
-# 3. RUN SIMULATION & DISPLAY DASHBOARD
+# 3. RUN SIMULATION & CALCULATE IMPACTS
 # ==========================================
 player_df = reg_df[reg_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
 p_arch = player_df["ARCHETYPE"].iloc[-1]
@@ -253,7 +342,6 @@ implied_team_pts = (expected_total / 2.0) - (expected_margin / 2.0)
 pts_env_ratio = float(np.clip(implied_team_pts / float(p_row["TEAM_PPG"]), 0.90, 1.10))
 env_mult = 0.30 * pace_mult + 0.70 * pts_env_ratio
 
-# Check Back-to-Back relative to the actual next scheduled game date
 team_games_dates = reg_df[reg_df["team_abbreviation"] == p_team]["GAME_DT"].drop_duplicates().sort_values()
 target_dt = game_info["game_date"]
 is_b2b = ((target_dt - team_games_dates.iloc[-1].normalize()).days == 1) if not team_games_dates.empty else False
@@ -272,10 +360,21 @@ else:
             loc_pra_m = (sub_loc["PRA"] / sub_loc["MIN_NUM"]).mean()
             loc_mult = float(np.clip(loc_pra_m / max(all_pra_m, 0.05), 0.95, 1.05))
 
+# True Usage Rate & Shot Profile Metrics
+szn_usg = float(player_df["USG_PCT"].mean())
+l10_usg = float(player_df["USG_PCT"].tail(10).mean())
+szn_ts = float(player_df["TS_PCT"].mean())
+total_fga = max(float(player_df["FGA"].sum()), 1.0)
+fg3_share = (float(player_df["FG3A"].sum()) / total_fga) * 100.0
+fg2_share = 100.0 - fg3_share
+
+# On/Off Minutes & Usage Impact for each OUT Teammate
 core_stats = ["PTS", "REB", "AST", "FG3M", "TOV", "BLK", "STL", "FGA", "FG3A"]
 on_off_notes = []
+impact_breakdown_rows = []
 stat_on_off = {s: 1.0 for s in core_stats}
 combined_min_delta = 0.0
+combined_usg_delta = 0.0
 p_tg = player_df[player_df["team_abbreviation"] == p_team]
 
 for tm_full in injured_teammates:
@@ -287,17 +386,61 @@ for tm_full in injured_teammates:
         if len(off_g) >= 3 and len(on_g) >= 3:
             w = min(1.0, len(off_g) / 12.0)
             m_delta = (off_g["MIN_NUM"].mean() - on_g["MIN_NUM"].mean()) * w
+            u_delta = (off_g["USG_PCT"].mean() - on_g["USG_PCT"].mean()) * w
+            pts_pm_delta = ((off_g["PTS"] / off_g["MIN_NUM"]).mean() - (on_g["PTS"] / on_g["MIN_NUM"]).mean()) * 36.0 * w
             combined_min_delta += m_delta
+            combined_usg_delta += u_delta
             for s in core_stats:
                 on_s = (on_g[s] / on_g["MIN_NUM"]).mean()
                 off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
                 stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.85, 1.25))
             on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
+            impact_breakdown_rows.append({
+                "Absent Teammate": tm_full,
+                "Sample (GP)": f"{len(off_g)} off / {len(on_g)} on",
+                "Min Impact": f"{m_delta:+.1f} min",
+                "USG% Impact": f"{u_delta:+.1f}%",
+                "PTS/36 Impact": f"{pts_pm_delta:+.1f}"
+            })
+        else:
+            impact_breakdown_rows.append({
+                "Absent Teammate": tm_full,
+                "Sample (GP)": f"{len(off_g)} off (Low sample)",
+                "Min Impact": "0.0 min",
+                "USG% Impact": "0.0%",
+                "PTS/36 Impact": "0.0"
+            })
+
+# Minutes Restriction Detection (Injury notes OR recent return from multi-game absence)
+player_own_inj = next((inj for inj in team_injuries if inj["name"] == player_name), None)
+restriction_flag = False
+restriction_reason = ""
+restriction_min_adj = 0.0
+
+if player_own_inj:
+    c_low = player_own_inj["comment"].lower()
+    if any(k in c_low for k in ["restriction", "limit", "minute", "ramp", "conditioning"]):
+        restriction_flag = True
+        restriction_reason = f"Injury report note: {player_own_inj['comment']}"
+        restriction_min_adj = -5.0
+    elif player_own_inj["status"].lower() in ["questionable", "day-to-day", "probable"]:
+        restriction_reason = f"Listed {player_own_inj['status']}: {player_own_inj['comment']}"
+
+# Also check if player recently returned from a >= 10 day gap with lower minutes in last 1-2 games
+if not restriction_flag and len(player_df) >= 5:
+    recent_dates = player_df["GAME_DT"].tail(3).values
+    if len(recent_dates) >= 2:
+        gap_days = (pd.Timestamp(recent_dates[-1]) - pd.Timestamp(recent_dates[-2])).days
+        if gap_days >= 10 and player_df["MIN_NUM"].iloc[-1] < (player_df["MIN_NUM"].iloc[:-1].tail(10).mean() - 4.0):
+            restriction_flag = True
+            restriction_reason = f"Returned from {gap_days}-day absence ({player_df['MIN_NUM'].iloc[-1]:.0f} min last game)"
+            restriction_min_adj = -4.0
 
 combined_min_delta = float(np.clip(combined_min_delta, -3.5, 6.5))
 ewma_min = float(player_df["MIN_NUM"].ewm(span=12, adjust=False).mean().iloc[-1])
-auto_min = round((ewma_min + combined_min_delta) * 2) / 2
+auto_min = max(8.0, round((ewma_min + combined_min_delta + restriction_min_adj) * 2) / 2)
 projected_minutes = auto_min if override_minutes == 0.0 else override_minutes
+projected_usg = float(np.clip(l10_usg + combined_usg_delta, 8.0, 45.0))
 
 dvp_sub = dvp_df[(dvp_df["OPP_TEAM"] == o_clean) & (dvp_df["ARCHETYPE"] == p_arch)]
 dvp_m = {s: float(dvp_sub[f"{s}_DVP_MULT"].iloc[0]) if not dvp_sub.empty else 1.0 for s in core_stats}
@@ -375,22 +518,86 @@ p_sims = all_sims[stat_category]
 above_prob = np.mean(p_sims > benchmark_value) * 100.0
 below_prob = np.mean(p_sims < benchmark_value) * 100.0
 
-# Top Header & Next Scheduled Game Banner
+# ==========================================
+# 4. DISPLAY DASHBOARD & KPI CARDS
+# ==========================================
 matchup_display = game_info["matchup"] if override_opponent == "AUTO" else f"{p_team} vs {o_clean} (Override)"
 date_display = game_info["date_label"] if override_opponent == "AUTO" else f"Manual Matchup ({game_info['date_label']})"
 
 st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
 st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Spread: **{expected_margin:+.1f}**  |  Total: **{expected_total:.1f}**")
 
-c1, c2, c3, c4 = st.columns(4)
+if restriction_flag:
+    st.warning(f"⚠️ **Minutes Restriction Alert:** {restriction_reason} (Auto-adjusted {restriction_min_adj:+.1f} min)")
+elif restriction_reason:
+    st.warning(f"🩹 **Player Injury Status:** {restriction_reason}")
+
+c1, c2, c3, c4, c5 = st.columns(5)
 c1.metric(f"Projected {stat_category}", f"{np.mean(p_sims):.2f}", f"Median: {int(np.median(p_sims))}")
 c2.metric(f"Sim Above {benchmark_value}", f"{above_prob:.1f}%")
 c3.metric(f"Sim Below {benchmark_value}", f"{below_prob:.1f}%")
-c4.metric("Projected Minutes", f"{projected_minutes:.1f}", f"Loc: {loc_mult:.2f}x")
+c4.metric("Projected Minutes", f"{projected_minutes:.1f}", f"{combined_min_delta + restriction_min_adj:+.1f} adj")
+c5.metric("Projected USG%", f"{projected_usg:.1f}%", f"Szn: {szn_usg:.1f}% ({combined_usg_delta:+.1f}%)")
 
-st.caption(f"Pace: {expected_game_pace:.1f} | Implied Team Pts: {implied_team_pts:.1f} | B2B: {is_b2b} | Positional DvP ({p_arch}): PTS {dvp_m['PTS']:.2f}x, REB {dvp_m['REB']:.2f}x, AST {dvp_m['AST']:.2f}x | Injuries: {', '.join(on_off_notes) if on_off_notes else 'None'}")
+st.caption(
+    f"Shot Split: {fg2_share:.0f}% 2PA / {fg3_share:.0f}% 3PA (TS%: {szn_ts:.1f}%) | "
+    f"Pace: {expected_game_pace:.1f} | Implied Team Pts: {implied_team_pts:.1f} | B2B: {is_b2b} | "
+    f"Opp Def Rank: #{int(o_row['DEF_RANK'])} | Positional DvP ({p_arch}): PTS {dvp_m['PTS']:.2f}x, REB {dvp_m['REB']:.2f}x, AST {dvp_m['AST']:.2f}x"
+)
 
-# Main Projection Table & Monte Carlo Chart
+# ==========================================
+# 5. DEDICATED NEWS, INJURIES & IMPACT PANEL
+# ==========================================
+with st.expander("📰 Live News, Injury Report & Player Impact Summary", expanded=True):
+    imp_col1, imp_col2 = st.columns([1.15, 1])
+
+    with imp_col1:
+        st.markdown(f"#### 🏥 {p_team} Injury Report & Impact on {player_name}")
+        if impact_breakdown_rows:
+            st.dataframe(pd.DataFrame(impact_breakdown_rows), use_container_width=True, hide_index=True)
+        else:
+            st.write(f"No active `OUT` teammates impacting {player_name}'s rotation right now.")
+
+        if team_injuries:
+            inj_summary_rows = [
+                {
+                    "Player": i["name"],
+                    "Status": i["status"],
+                    "Injury": i["type"] or "—",
+                    "Note": i["comment"][:85] + ("..." if len(i["comment"]) > 85 else "")
+                }
+                for i in team_injuries
+            ]
+            st.dataframe(pd.DataFrame(inj_summary_rows), use_container_width=True, hide_index=True)
+        else:
+            st.caption(f"No players currently listed on {p_team}'s official ESPN injury report.")
+
+    with imp_col2:
+        st.markdown(f"#### 🗞️ Live News & {o_clean} Opponent Status")
+        opp_injuries = injuries_map.get(o_clean, [])
+        if opp_injuries:
+            opp_str = ", ".join([f"**{i['name']}** ({i['status']})" for i in opp_injuries[:6]])
+            st.markdown(f"**{o_clean} Injury Report:** {opp_str}")
+        else:
+            st.markdown(f"**{o_clean} Injury Report:** Clean / None listed")
+
+        st.markdown("---")
+        relevant_news = [
+            n for n in live_news
+            if (player_name in n["tags"]) or (p_team in n["tags"]) or (o_clean in n["tags"])
+            or (player_name.lower() in n["headline"].lower())
+        ]
+        if relevant_news:
+            for item in relevant_news[:4]:
+                st.markdown(f"**• {item['headline']}**")
+                if item["description"]:
+                    st.caption(item["description"])
+        else:
+            st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
+
+# ==========================================
+# 6. MAIN PROJECTION TABLE & MONTE CARLO CHART
+# ==========================================
 col_left, col_right = st.columns([1.2, 1])
 
 table_specs = [
@@ -429,7 +636,7 @@ with col_right:
     st.pyplot(fig)
 
 # ==========================================
-# 4. OUTLIER-STYLE HISTORICAL BAR CHART & HIT RATES
+# 7. OUTLIER-STYLE HISTORICAL BAR CHART & HIT RATES
 # ==========================================
 stat_col_map = dict(table_specs)
 target_col = stat_col_map[stat_category]
