@@ -4,7 +4,6 @@ import requests
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 import streamlit as st
 from scipy.stats import norm, nbinom
 
@@ -529,7 +528,7 @@ st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
 st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Spread: **{expected_margin:+.1f}**  |  Total: **{expected_total:.1f}**")
 
 # ==========================================
-# PAGE 1: STATS, PROJECTIONS & INTERACTIVE GRAPHS
+# PAGE 1: STATS, PROJECTIONS & CLEAN BAR CHARTS
 # ==========================================
 if st.session_state.active_page == "stats":
     if restriction_flag:
@@ -592,10 +591,9 @@ if st.session_state.active_page == "stats":
             customdata=over_cum,
             hovertemplate=(
                 f"<b>{stat_category}: %{{x}}</b><br>"
-                "Exact Outcome Prob: %{y:.2f}%<br>"
-                "Prob ≥ %{x}: %{customdata:.1f}%<extra></extra>"
+                "Prob: %{y:.1f}% | ≥%{x}: %{customdata:.1f}%<extra></extra>"
             ),
-            name="Sim Prob"
+            name=""
         ))
         fig_sim.add_vline(
             x=benchmark_value,
@@ -623,21 +621,15 @@ if st.session_state.active_page == "stats":
             margin=dict(l=20, r=20, t=35, b=30),
             xaxis_title=stat_category,
             yaxis_title="Probability (%)",
-            hovermode="x unified",
-            xaxis=dict(
-                showspikes=True,
-                spikemode="across",
-                spikesnap="cursor",
-                spikecolor="#94a3b8",
-                spikethickness=1,
-                spikedash="dot"
-            ),
+            hovermode="closest",
+            dragmode=False,
+            hoverlabel=dict(bgcolor="#1e293b", bordercolor="#334155", font=dict(color="#f8fafc", size=12)),
             showlegend=False
         )
         st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
 
     # ==========================================
-    # INTERACTIVE OUTLIER-STYLE BAR CHART (TAP/HOVER FOR MINUTES & LINES)
+    # CLEAN OUTLIER-STYLE BAR CHART (TAP/HOVER CANDLE FOR COMPACT MINS & USG%)
     # ==========================================
     stat_col_map = dict(table_specs)
     target_col = stat_col_map[stat_category]
@@ -666,7 +658,6 @@ if st.session_state.active_page == "stats":
     chart_df = window_map[chart_window].copy()
 
     st.markdown(f"### 🎯 Historical Prop Log — {chart_window} ({stat_category} vs {benchmark_value})")
-    st.caption("👆 Tap or move cursor over any game bar to pop up crosshair lines, **Minutes Played**, and **USG%**.")
 
     if not chart_df.empty:
         vals = chart_df[target_col].values
@@ -690,13 +681,11 @@ if st.session_state.active_page == "stats":
             f"{dt.strftime('%m/%d')}<br>vs {opp if pd.notna(opp) else ''}"
             for dt, opp in zip(chart_df["GAME_DT"], chart_df["DERIVED_OPP"])
         ]
-        full_dates = [dt.strftime("%b %d, %Y") for dt in chart_df["GAME_DT"]]
+        short_dates = [dt.strftime("%m/%d") for dt in chart_df["GAME_DT"]]
         opps_clean = [opp if pd.notna(opp) else "OPP" for opp in chart_df["DERIVED_OPP"]]
-        diffs = [f"{v - benchmark_value:+.1f}" for v in vals]
 
-        fig_bar = make_subplots(specs=[[{"secondary_y": True}]])
+        fig_bar = go.Figure()
 
-        # Bar trace for the selected stat
         fig_bar.add_trace(
             go.Bar(
                 x=x_labels,
@@ -705,43 +694,29 @@ if st.session_state.active_page == "stats":
                 marker_line=dict(color="#1e293b", width=1.2),
                 text=[f"{int(v)}" for v in vals],
                 textposition="outside",
-                textfont=dict(color="#f8fafc", size=11 if total_gp <= 22 else 9),
-                customdata=np.column_stack([full_dates, opps_clean, mins_vals, usg_vals, diffs]),
+                cliponaxis=False,
+                textfont=dict(color="#f8fafc", size=11 if total_gp <= 22 else 8.5, family="Arial Black"),
+                customdata=np.column_stack([short_dates, opps_clean, mins_vals, usg_vals]),
                 hovertemplate=(
-                    "<b>%{customdata[0]} vs %{customdata[1]}</b><br>"
-                    f"<b>{stat_category}: %{{y}}</b> (%{{customdata[4]}} vs line)<br>"
-                    "⏱️ <b>Minutes Played: %{customdata[2]:.1f} min</b><br>"
-                    "📊 Usage Rate: %{customdata[3]:.1f}%<extra></extra>"
+                    "<b>%{customdata[0]} vs %{customdata[1]}</b> — <b>%{y}</b><br>"
+                    "Mins: %{customdata[2]:.0f} | USG: %{customdata[3]:.1f}%<extra></extra>"
                 ),
-                name=stat_category
-            ),
-            secondary_y=False
+                name=""
+            )
         )
 
-        # Overlaid subtle Minutes Played line trace (pops up when tapping/hovering)
-        fig_bar.add_trace(
-            go.Scatter(
-                x=x_labels,
-                y=mins_vals,
-                mode="lines+markers",
-                line=dict(color="#38bdf8", width=2, dash="dot"),
-                marker=dict(size=6, color="#38bdf8", line=dict(color="#0f172a", width=1)),
-                hovertemplate="⏱️ Minutes: %{y:.1f} min<extra></extra>",
-                name="Minutes Played"
-            ),
-            secondary_y=True
-        )
-
-        # Benchmark horizontal reference line
+        # Clean horizontal benchmark line
         fig_bar.add_hline(
             y=benchmark_value,
             line_dash="dash",
             line_color="#f8fafc",
             line_width=2,
             annotation_text=f"Line: {benchmark_value}",
-            annotation_position="top left",
-            annotation_font_color="#f8fafc",
-            secondary_y=False
+            annotation_position="top right",
+            annotation_bgcolor="#1e293b",
+            annotation_bordercolor="#334155",
+            annotation_borderpad=4,
+            annotation_font=dict(color="#f8fafc", size=12)
         )
 
         top_val = max(max(vals), benchmark_value, 1.0)
@@ -749,51 +724,30 @@ if st.session_state.active_page == "stats":
             template="plotly_dark",
             paper_bgcolor="#0e1117",
             plot_bgcolor="#0e1117",
-            height=370,
-            margin=dict(l=25, r=25, t=35, b=40),
-            hovermode="x unified",
-            dragmode=False,  # Prevents accidental pan/zoom when tapping bars on mobile phones
+            height=285,
+            bargap=0.34,
+            margin=dict(l=20, r=20, t=28, b=45),
+            hovermode="closest",
+            dragmode=False,
             hoverlabel=dict(
                 bgcolor="#1e293b",
-                bordercolor="#38bdf8",
-                font=dict(color="#f8fafc", size=13)
+                bordercolor="#475569",
+                font=dict(color="#f8fafc", size=11)
             ),
-            legend=dict(
-                orientation="h",
-                yanchor="bottom",
-                y=1.02,
-                xanchor="right",
-                x=1,
-                font=dict(color="#cbd5e1")
-            ),
+            showlegend=False,
             xaxis=dict(
-                showspikes=True,
-                spikemode="across",
-                spikesnap="cursor",
-                spikecolor="#38bdf8",
-                spikethickness=1.5,
-                spikedash="dash",
-                tickfont=dict(color="#cbd5e1", size=10 if total_gp <= 15 else 8)
+                showgrid=False,
+                showspikes=False,
+                tickangle=0 if total_gp <= 12 else -45,
+                tickfont=dict(color="#cbd5e1", size=10 if total_gp <= 15 else 8.5)
+            ),
+            yaxis=dict(
+                range=[0, top_val * 1.24],
+                gridcolor="#1e293b",
+                zerolinecolor="#334155",
+                showspikes=False,
+                tickfont=dict(color="#cbd5e1", size=11)
             )
-        )
-        fig_bar.update_yaxes(
-            title_text=stat_category,
-            range=[0, top_val * 1.22],
-            gridcolor="#1e293b",
-            showspikes=True,
-            spikemode="across",
-            spikecolor="#64748b",
-            spikethickness=1,
-            spikedash="dot",
-            secondary_y=False
-        )
-        fig_bar.update_yaxes(
-            title_text="Minutes",
-            range=[0, 52],
-            showgrid=False,
-            tickfont=dict(color="#38bdf8"),
-            title_font=dict(color="#38bdf8"),
-            secondary_y=True
         )
 
         st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
