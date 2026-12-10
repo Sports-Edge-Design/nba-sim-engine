@@ -1135,9 +1135,9 @@ st.title("🏀 NBA MONTE CARLO ENGINE")
 matchup_display = game_info["matchup"] if override_opponent == "AUTO" else f"{p_team} vs {o_clean} (Override)"
 date_display = game_info["date_label"] if override_opponent == "AUTO" else f"Manual Matchup ({game_info['date_label']})"
 
-st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
-st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Proj Margin: **{expected_margin:+.1f}**  |  Proj Total: **{expected_total:.1f}**")
-
+if st.session_state.active_page == "stats":
+    st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
+    st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Proj Margin: **{expected_margin:+.1f}**  |  Proj Total: **{expected_total:.1f}**")
 # ==========================================
 # PAGE 1: FULL STATS, MONTE CARLO & BAR CHART
 # ==========================================
