@@ -1523,7 +1523,7 @@ elif st.session_state.active_page == "backtest":
             ["Current Sidebar Line", "Pre-Game Rolling L10 Mean (Rounded .5)"],
         )
     with c3:
-        bt_sims = st.selectbox("Simulations per Game", [5000, 10000, 30000], index=1)
+        bt_sims = st.selectbox("Simulations per Game", [5000, 10000, 20000], index=1)
 
     norm_map_bt = {"SAS": "SA", "SA": "SA", "GSW": "GS", "GS": "GS", "NYK": "NY", "NY": "NY", "NOP": "NO", "NO": "NO", "UTA": "UTAH", "UTAH": "UTAH", "WAS": "WSH", "WSH": "WSH"}
     game_teams_bt = hist_df[["game_id", "team_abbreviation"]].drop_duplicates()
