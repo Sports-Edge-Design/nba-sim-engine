@@ -2037,6 +2037,16 @@ elif st.session_state.active_page == "research":
         "3-Pointers Made": "3PM",
     }
     slate_rows = []
+elif st.session_state.active_page == "research":
+    dfs_props_map, _ = get_live_dfs_prop_lines()
+    stat_to_code = {
+        "Points": "PTS",
+        "Rebounds": "REB",
+        "Assists": "AST",
+        "PRA": "PRA",
+        "3-Pointers Made": "3PM",
+    }
+    slate_rows = []
     selected_lower = player_name.lower().strip() if "player_name" in locals() else ""
 
     # 1. Exact Monte Carlo simulation output for the currently selected sidebar player
@@ -2046,7 +2056,7 @@ elif st.session_state.active_page == "research":
             if full_lbl in all_sims:
                 sims = all_sims[full_lbl]
                 sel_row[f"PROJ_{code}"] = round(float(np.mean(sims)), 2)
-                sel_row[f"STD_{code}"] = round(float(np.std(sims)), 2)
+                sel_row[f"STD_{code}"] = max(round(float(np.std(sims)), 2), 0.35)
         slate_rows.append(sel_row)
 
     # 2. Fast empirical slate scan across all other players on today's prop board
@@ -2066,9 +2076,13 @@ elif st.session_state.active_page == "research":
                 if src_col in recent_df.columns:
                     vals = pd.to_numeric(recent_df[src_col], errors="coerce").dropna()
                     if not vals.empty:
+                        raw_std = float(vals.std(ddof=0)) if len(vals) > 1 else float(vals.mean() * 0.22)
                         row[f"PROJ_{code}"] = round(float(vals.mean()), 2)
-                        row[f"STD_{code}"] = round(float(vals.std(ddof=0)), 2) if len(vals) > 1 else round(float(vals.mean() * 0.22), 2)
+                        row[f"STD_{code}"] = max(round(raw_std, 2), 0.35)
             slate_rows.append(row)
+
+    sim_results_df = pd.DataFrame(slate_rows)
+    render_page_5(sim_results_df, dfs_props_map)
 
     sim_results_df = pd.DataFrame(slate_rows)
     render_page_5(sim_results_df, dfs_props_map)
