@@ -1882,10 +1882,9 @@ if player_props:
         }
         render_hud_table(pd.DataFrame([line_row]))
 else:
-            st.info(f"No upcoming game lines are currently posted on the board for **{selected_fantasy_player}**.")
+    st.info(f"No upcoming game lines are currently posted on the board for **{selected_fantasy_player}**.")
 
-        # Optional Slate-Wide Stat Category View
-        if selected_stat_cat != "All Categories" and dfs_props_map:
+if selected_stat_cat != "All Categories" and dfs_props_map:
             cat_rows = []
             for p_name, p_stats in sorted(dfs_props_map.items()):
                 if selected_stat_cat in p_stats:
