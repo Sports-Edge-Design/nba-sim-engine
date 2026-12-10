@@ -787,15 +787,16 @@ injured_teammates = st.sidebar.multiselect(
     key=f"inj_{p_team}_{player_name}_{out_sig}"
 )
 
-st.sidebar.subheader("Matchup Overrides")
-opp_options = ["AUTO"] + sorted(ts_df["team_abbreviation"].unique())
-override_opponent = st.sidebar.selectbox("Opponent", opp_options)
-override_location = st.sidebar.selectbox("Location", ["AUTO", "HOME", "AWAY", "NEUTRAL"])
-foul_trouble_risk = st.sidebar.selectbox("Foul Trouble Risk", ["Low", "Medium", "High"])
-override_minutes = st.sidebar.number_input("Minutes Override (0 = Auto)", min_value=0.0, max_value=48.0, value=0.0, step=0.5)
-override_spread = st.sidebar.number_input("Projected Margin Override (999 = Auto)", value=999.0, step=0.5)
-override_total = st.sidebar.number_input("Projected Game Total Override (0 = Auto)", value=0.0, step=0.5)
-
+with st.sidebar.expander("⚙️ Manual Matchup Overrides", expanded=False):
+    override_opponent = st.selectbox(
+        "Opponent",
+        ["AUTO"] + sorted(ts_df["team_abbreviation"].dropna().unique().tolist())
+    )
+    override_location = st.selectbox("Location", ["AUTO", "HOME", "AWAY", "NEUTRAL"])
+    foul_risk = st.selectbox("Foul Trouble Risk", ["Low", "Moderate", "High"])
+    override_minutes = st.number_input("Minutes Override (0 = Auto)", min_value=0.0, max_value=48.0, value=0.0, step=0.5)
+    override_spread = st.number_input("Projected Margin Override (999 = Auto)", min_value=-50.0, max_value=999.0, value=999.0, step=0.5)
+    override_total = st.number_input("Projected Game Total Override (0 = Auto)", min_value=0.0, max_value=300.0, value=0.0, step=0.5)
 # ==========================================
 # 3. RUN CALIBRATED MONTE CARLO SIMULATION
 # ==========================================
