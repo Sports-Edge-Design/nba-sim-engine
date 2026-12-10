@@ -1548,7 +1548,7 @@ elif st.session_state.active_page == "news":
 # ==========================================
 # PAGE 3: WALK-FORWARD BACKTESTING & CALIBRATION
 # ==========================================
-elif st.session_state.active_page == "backtest":
+elif st.session_state.active_page == "fantasy":
     st.button("⬅️  📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_bt_back")
     st.markdown(f"## 🎯 Walk-Forward Backtesting & Calibration — {player_name}")
     st.caption(
