@@ -6,7 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from scipy.stats import norm, nbinom
-import math
+
 st.set_page_config(page_title="NBA Monte Carlo Engine", page_icon="🏀", layout="wide")
 
 # ==========================================
@@ -170,187 +170,6 @@ def go_to_backtest():
     st.session_state.active_page = "backtest"
 def go_to_fantasy():
     st.session_state.active_page = "fantasy"
-def go_to_research():
-    st.session_state.active_page = "research"
-
-def norm_cdf(x):
-    """Standard normal cumulative distribution function without needing scipy."""
-    return (1.0 + math.erf(x / math.sqrt(2.0))) / 2.0
-
-def generate_research_projections(sim_results_df, dfs_props_map, min_prob=0.62):
-    suggestions = []
-    if sim_results_df is None or sim_results_df.empty or not dfs_props_map:
-        return pd.DataFrame()
-
-    tracked_stats = ["PTS", "REB", "AST", "PRA", "3PM"]
-
-    for _, row in sim_results_df.iterrows():
-        player_name = str(row.get("PLAYER", "")).strip()
-        p_key = player_name.lower()
-        if p_key not in dfs_props_map:
-            continue
-
-        proj_mins = float(row.get("PROJ_MIN", 0.0))
-        # Filter out low-minute bench players (< 18 MPG) to avoid skewed UNDER lines
-        if proj_mins < 18.0:
-            continue
-
-        live_lines = dfs_props_map[p_key]
-        for stat in tracked_stats:
-            line_val = live_lines.get(stat)
-            proj_mean = row.get(f"PROJ_{stat}")
-            proj_std = row.get(f"STD_{stat}", max(proj_mean * 0.25, 1.5)) if proj_mean is not None else None
-            l15_over_rate = float(row.get(f"L15_{stat}_OVER_RATE", 0.50))
-            opp_def_rank = row.get("OPP_DEF_RANK", 15)
-
-            if line_val is None or proj_mean is None or line_val == "-":
-                continue
-
-            line_val = float(line_val)
-            edge = proj_mean - line_val
-
-            # Keep only standard benchmark lines near the player's normal baseline
-            if abs(edge) > max(proj_mean * 0.30, 2.2) or abs(edge) > (max(float(proj_std or 1.0), 1.0) * 1.25):
-                continue
-
-            # Blend parametric probability (60%) with actual empirical game-log hit rate (40%)
-            cal_std = max(float(proj_std or 1.0) * 1.30, 0.90)
-            z_score = edge / cal_std
-            param_over = norm_cdf(z_score)
-            blended_over = (0.60 * param_over) + (0.40 * l15_over_rate)
-
-            # Cap probabilities between 24.0% and 74.5% for realistic confidence
-            prob_over = min(max(blended_over, 0.24), 0.745)
-            prob_under = 1.0 - prob_over
-
-            if prob_over >= min_prob:
-                direction = "OVER"
-                hit_prob = prob_over
-                emp_rate = l15_over_rate
-                edge_phrase = f"creating a +{abs(edge):.1f} statistical edge over the {line_val} mark"
-            elif prob_under >= min_prob:
-                direction = "UNDER"
-                hit_prob = prob_under
-                emp_rate = 1.0 - l15_over_rate
-                edge_phrase = f"falling {abs(edge):.1f} below the {line_val} line"
-            else:
-                continue
-
-            matchup_note = (
-                f"favorable matchup against the #{opp_def_rank}-ranked defense"
-                if opp_def_rank >= 18 else f"standard defensive matchup (#{opp_def_rank} defense)"
-            )
-            evidence = (
-                f"Model projects {player_name} for {proj_mean:.1f} {stat} in {proj_mins:.1f} avg minutes, "
-                f"{edge_phrase} ({hit_prob*100:.1f}% model probability). "
-                f"Player has hit this {direction.lower()} in {emp_rate*100:.0f}% of the last 15 games facing a {matchup_note}."
-            )
-
-            suggestions.append({
-                "Player": player_name,
-                "Team": row.get("TEAM", "NBA"),
-                "Stat": stat,
-                "Line": line_val,
-                "Projection": round(proj_mean, 1),
-                "Edge": round(edge, 1),
-                "Direction": direction,
-                "Model Prob": round(hit_prob * 100, 1),
-                "L10 Hit Rate": round(emp_rate * 100, 0),
-                "Evidence": evidence
-            })
-
-    if not suggestions:
-        return pd.DataFrame()
-
-    df_out = pd.DataFrame(suggestions)
-    df_out = df_out.sort_values(by=["Model Prob", "Edge"], ascending=[False, False]).reset_index(drop=True)
-    return df_out
-
-def render_page_5(sim_results_df, dfs_props_map):
-    st.markdown("## 🔬 Page 5: Curated Statistical Projections & Hit-Rate Research")
-    st.caption("Standard benchmark lines only — calibrated probabilities with team tags.")
-
-    col_f1, col_f2 = st.columns([2, 1])
-    with col_f1:
-        min_conf = st.slider(
-            "Minimum Model Probability Threshold (%)",
-            min_value=53,
-            max_value=78,
-            value=58,
-            step=1,
-            help="Filters projections to show standard lines above this calibrated probability."
-        )
-    with col_f2:
-        dir_filter = st.selectbox("Projection Direction", ["All", "OVER", "UNDER"])
-
-    curated_df = generate_research_projections(
-        sim_results_df,
-        dfs_props_map,
-        min_prob=min_conf / 100.0
-    )
-
-    if dir_filter != "All" and not curated_df.empty:
-        curated_df = curated_df[curated_df["Direction"] == dir_filter].reset_index(drop=True)
-
-    if curated_df.empty:
-        st.info("No standard player projections currently exceed your selected probability threshold.")
-        return
-
-    if "research_outcomes" not in st.session_state:
-        st.session_state.research_outcomes = {}
-
-    outcomes = st.session_state.research_outcomes
-    hits = sum(1 for v in outcomes.values() if v == "Hit")
-    completed = sum(1 for v in outcomes.values() if v in ("Hit", "Miss"))
-    live_acc = (hits / completed * 100.0) if completed > 0 else 0.0
-
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Qualified Standard Lines", len(curated_df))
-    m2.metric("Avg Model Confidence", f"{curated_df['Model Prob'].mean():.1f}%")
-    m3.metric("Logged Live Hits", f"{hits} / {completed}")
-    m4.metric("Live Empirical Hit Rate", f"{live_acc:.1f}%" if completed > 0 else "Pending")
-
-    st.markdown("---")
-
-    # 3-Column Square Grid Layout
-    records = curated_df.to_dict("records")
-    for row_start in range(0, len(records), 3):
-        grid_cols = st.columns(3)
-        for col_idx, item in enumerate(records[row_start:row_start + 3]):
-            with grid_cols[col_idx]:
-                record_key = f"{item['Player']}_{item['Stat']}_{item['Line']}"
-                badge_color = "#38bdf8" if item["Direction"] == "OVER" else "#f472b6"
-                team_tag = item.get("Team", "NBA")
-
-                with st.container(border=True):
-                    st.markdown(
-                        f"<div style='min-height:175px; display:flex; flex-direction:column; justify-content:space-between;'>"
-                        f"<div>"
-                        f"<div style='display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;'>"
-                        f"<span style='font-weight:700; font-size:15px; color:#f8fafc;'>{item['Player']}</span>"
-                        f"<span style='background:rgba(56,189,248,0.16); color:#38bdf8; border:1px solid rgba(56,189,248,0.4); "
-                        f"padding:2px 7px; border-radius:6px; font-size:11px; font-weight:700;'>{team_tag}</span>"
-                        f"</div>"
-                        f"<div style='font-size:13px; margin-bottom:8px;'>"
-                        f"<code>{item['Stat']}</code> "
-                        f"<span style='color:{badge_color}; font-weight:700;'>{item['Direction']} {item['Line']}</span>"
-                        f"</div>"
-                        f"<div style='font-size:12px; color:#cbd5e1; margin-bottom:8px;'>"
-                        f"Proj: <b>{item['Projected']}</b> &nbsp;|&nbsp; Prob: <b>{item['Model Prob']}%</b>"
-                        f"</div>"
-                        f"<div style='font-size:11.5px; color:#94a3b8; line-height:1.4;'>{item['Evidence']}</div>"
-                        f"</div>"
-                        f"</div>",
-                        unsafe_allow_html=True
-                    )
-                    current_status = st.session_state.research_outcomes.get(record_key, "Pending")
-                    status = st.selectbox(
-                        "Live Result",
-                        ["Pending", "Hit", "Miss"],
-                        index=["Pending", "Hit", "Miss"].index(current_status),
-                        key=f"track_{record_key}"
-                    )
-                    st.session_state.research_outcomes[record_key] = status
 def render_hud_table(df):
     header_html = "".join(
         f"<th style='padding:10px 12px; text-align:left; font-family:Orbitron,sans-serif; font-size:11px; "
@@ -1604,7 +1423,17 @@ if st.session_state.active_page == "stats":
 
 
     # Bottom Navigation Bar (4 Pages)
-  
+    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
+    b_col1, b_col2, b_col3, b_col4 = st.columns(4)
+    with b_col1:
+        st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
+    with b_col2:
+        st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
+    with b_col3:
+        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
+    with b_col4:
+        st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
+
 # ==========================================
 # PAGE 2: DEDICATED NEWS, INJURIES & IMPACT PAGE
 # ==========================================
@@ -1706,7 +1535,16 @@ elif st.session_state.active_page == "news":
 
     #
    # Bottom Navigation Bar (4 Pages)
-  
+    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
+    b_col1, b_col2, b_col3, b_col4 = st.columns(4)
+    with b_col1:
+        st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
+    with b_col2:
+        st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
+    with b_col3:
+        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
+    with b_col4:
+        st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
 # ==========================================
 # PAGE 3: WALK-FORWARD BACKTESTING & CALIBRATION
 # ==========================================
@@ -2054,91 +1892,15 @@ elif st.session_state.active_page == "fantasy":
                 render_hud_table(pd.DataFrame(cat_rows))
             else:
                 st.info(f"No **{selected_stat_cat}** lines are posted on the board yet.")
+    # Bottom Navigation Bar (4 Pages)
+    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
+    b_col1, b_col2, b_col3, b_col4 = st.columns(4)
+    with b_col1:
+        st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
+    with b_col2:
+        st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
+    with b_col3:
+        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
+    with b_col4:
+        st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
 
-elif st.session_state.active_page == "research":
-    dfs_props_map, _ = get_live_dfs_prop_lines()
-    stat_to_code = {
-        "Points": "PTS",
-        "Rebounds": "REB",
-        "Assists": "AST",
-        "PRA": "PRA",
-        "3-Pointers Made": "3PM",
-    }
-    slate_rows = []
-    selected_lower = player_name.lower().strip() if "player_name" in locals() else ""
-
-    # 1. Exact Monte Carlo simulation output for the currently selected sidebar player
-
-    if selected_lower and "all_sims" in locals():
-        p_sub = reg_df[reg_df["athlete_display_name"] == player_name] if "athlete_display_name" in reg_df.columns else pd.DataFrame()
-        p_team = str(p_sub["team_abbreviation"].iloc[-1]) if ("team_abbreviation" in p_sub.columns and not p_sub.empty) else "NBA"
-        p_mins = round(float(pd.to_numeric(p_sub["MIN"], errors="coerce").tail(10).mean()), 1) if ("MIN" in p_sub.columns and not p_sub.empty) else 32.0
-        sel_row = {"PLAYER": player_name, "TEAM": p_team, "PROJ_MIN": p_mins}
-        p_lines = dfs_props_map.get(selected_lower, {})
-        for full_lbl, code in stat_to_code.items():
-            if full_lbl in all_sims:
-                sims = np.array(all_sims[full_lbl], dtype=float)
-                sel_row[f"PROJ_{code}"] = round(float(np.mean(sims)), 2)
-                sel_row[f"STD_{code}"] = max(round(float(np.std(sims)), 2), 0.35)
-                if code in p_lines and p_lines[code] not in (None, "-"):
-                    sel_row[f"L15_{code}_OVER_RATE"] = round(float(np.mean(sims > float(p_lines[code]))), 3)
-        slate_rows.append(sel_row)
-
-    # 2. Recency-weighted empirical slate scan across all other players on today's prop board
-    if not reg_df.empty and "athlete_display_name" in reg_df.columns and dfs_props_map:
-        df_scan = reg_df.copy()
-        df_scan["_p_key"] = df_scan["athlete_display_name"].astype(str).str.lower().str.strip()
-        if all(c in df_scan.columns for c in ["PTS", "REB", "AST"]):
-            df_scan["PRA"] = df_scan["PTS"] + df_scan["REB"] + df_scan["AST"]
-
-        col_map = {"PTS": "PTS", "REB": "REB", "AST": "AST", "PRA": "PRA", "3PM": "FG3M"}
-        for p_key, p_df in df_scan[df_scan["_p_key"].isin(dfs_props_map.keys())].groupby("_p_key"):
-            if p_key == selected_lower:
-                continue
-            recent_df = p_df.tail(15)
-            avg_mins = float(pd.to_numeric(recent_df["MIN"], errors="coerce").dropna().mean()) if "MIN" in recent_df.columns else 0.0
-            if np.isnan(avg_mins) or avg_mins < 18.0:
-                continue
-
-            t_val = str(p_df["team_abbreviation"].iloc[-1]) if "team_abbreviation" in p_df.columns else "NBA"
-            row = {
-                "PLAYER": str(p_df["athlete_display_name"].iloc[-1]),
-                "TEAM": t_val,
-                "PROJ_MIN": round(avg_mins, 1)
-            }
-            p_lines = dfs_props_map.get(p_key, {})
-
-            for code, src_col in col_map.items():
-                if src_col in recent_df.columns:
-                    vals = pd.to_numeric(recent_df[src_col], errors="coerce").dropna()
-                    if not vals.empty:
-                        l15_mean = float(vals.mean())
-                        l5_mean = float(vals.tail(5).mean())
-                        weighted_mean = (0.60 * l5_mean) + (0.40 * l15_mean)
-                        raw_std = float(vals.std(ddof=0)) if len(vals) > 1 else (l15_mean * 0.25)
-
-                        row[f"PROJ_{code}"] = round(weighted_mean, 2)
-                        row[f"STD_{code}"] = max(round(raw_std, 2), 0.35)
-
-                        if code in p_lines and p_lines[code] not in (None, "-"):
-                            line_num = float(p_lines[code])
-                            row[f"L15_{code}_OVER_RATE"] = round(float((vals > line_num).mean()), 3)
-            slate_rows.append(row)
-
-    sim_results_df = pd.DataFrame(slate_rows)
-    render_page_5(sim_results_df, dfs_props_map)
-
-
-# Bottom Navigation Bar (5 Pages)
-inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
-b_col1, b_col2, b_col3, b_col4, b_col5 = st.columns(5)
-with b_col1:
-    st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
-with b_col2:
-    st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
-with b_col3:
-    st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
-with b_col4:
-    st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
-with b_col5:
-    st.button("🔬 Curated Research", on_click=go_to_research, use_container_width=True, disabled=(st.session_state.active_page == "research"), key=f"{st.session_state.active_page}_nav5")
