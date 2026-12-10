@@ -562,8 +562,9 @@ def get_espn_fantasy_projections(season_year=2027):
     return proj_lookup
 @st.cache_data(ttl=900, show_spinner="Fetching live DFS prop lines...")
 def get_live_dfs_prop_lines():
-    """Fetches public NBA player prop lines from PrizePicks with Underdog Fantasy fallback."""
+    """Fetches public NBA player prop lines with cloud-friendly fallbacks and status diagnostics."""
     props_map = {}
+    diagnostics = []
     stat_map = {
         # PrizePicks labels
         "Points": "PTS",
@@ -589,9 +590,21 @@ def get_live_dfs_prop_lines():
         "steals": "STL",
         "field_goals_attempted": "FGA",
         "three_points_attempted": "3PA",
+        # The Odds API market keys
+        "player_points": "PTS",
+        "player_points_rebounds_assists": "PRA",
+        "player_rebounds": "REB",
+        "player_assists": "AST",
+        "player_rebounds_assists": "RA",
+        "player_threes": "3PM",
+        "player_turnovers": "TOV",
+        "player_blocks": "BLK",
+        "player_steals": "STL",
+        "player_field_goals_attempted": "FGA",
+        "player_three_pointers_attempted": "3PA",
     }
 
-    # 1. Try PrizePicks public projections endpoint
+    # 1. Try PrizePicks partner-api & api endpoints
     pp_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         "Accept": "application/json, text/plain, */*",
@@ -599,34 +612,37 @@ def get_live_dfs_prop_lines():
         "Referer": "https://app.prizepicks.com/",
         "Origin": "https://app.prizepicks.com",
     }
-    try:
-        r = requests.get(
-            "https://api.prizepicks.com/projections?league_id=7&per_page=1000&single_stat=true",
-            headers=pp_headers,
-            timeout=8,
-        )
-        if r.status_code == 200:
-            resp = r.json()
-            players = {
-                item.get("id"): item.get("attributes", {}).get("name", "")
-                for item in resp.get("included", [])
-                if item.get("type") == "new_player"
-            }
-            for proj in resp.get("data", []):
-                attrs = proj.get("attributes", {})
-                if attrs.get("odds_type", "standard") != "standard":
-                    continue
-                stat_type = stat_map.get(attrs.get("stat_type"))
-                line_score = attrs.get("line_score")
-                p_id = proj.get("relationships", {}).get("new_player", {}).get("data", {}).get("id")
-                p_name = players.get(p_id, "").strip().lower()
-                if p_name and stat_type and line_score is not None:
-                    props_map.setdefault(p_name, {})[stat_type] = float(line_score)
-    except Exception:
-        pass
+    for pp_host in ["partner-api.prizepicks.com", "api.prizepicks.com"]:
+        try:
+            r = requests.get(
+                f"https://{pp_host}/projections?league_id=7&per_page=1000&single_stat=true",
+                headers=pp_headers,
+                timeout=8,
+            )
+            diagnostics.append(f"{pp_host}: HTTP {r.status_code}")
+            if r.status_code == 200:
+                resp = r.json()
+                players = {
+                    item.get("id"): item.get("attributes", {}).get("name", "")
+                    for item in resp.get("included", [])
+                    if item.get("type") == "new_player"
+                }
+                for proj in resp.get("data", []):
+                    attrs = proj.get("attributes", {})
+                    if attrs.get("odds_type", "standard") != "standard":
+                        continue
+                    stat_type = stat_map.get(attrs.get("stat_type"))
+                    line_score = attrs.get("line_score")
+                    p_id = proj.get("relationships", {}).get("new_player", {}).get("data", {}).get("id")
+                    p_name = players.get(p_id, "").strip().lower()
+                    if p_name and stat_type and line_score is not None:
+                        props_map.setdefault(p_name, {})[stat_type] = float(line_score)
+                if props_map:
+                    return props_map, " | ".join(diagnostics)
+        except Exception as e:
+            diagnostics.append(f"{pp_host}: {type(e).__name__}")
 
-    
-    # 2. Fallback: Underdog Fantasy public over/under lines feed (cloud-friendly)
+    # 2. Try Underdog Fantasy public feed
     ud_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         "Accept": "application/json",
@@ -637,6 +653,7 @@ def get_live_dfs_prop_lines():
             headers=ud_headers,
             timeout=10,
         )
+        diagnostics.append(f"underdog: HTTP {r2.status_code}")
         if r2.status_code == 200:
             ud = r2.json()
             players = {
@@ -644,10 +661,7 @@ def get_live_dfs_prop_lines():
                 for p in ud.get("players", [])
                 if p.get("sport_id") == "NBA"
             }
-            appearances = {
-                a.get("id"): a.get("player_id")
-                for a in ud.get("appearances", [])
-            }
+            appearances = {a.get("id"): a.get("player_id") for a in ud.get("appearances", [])}
             for line in ud.get("over_under_lines", []):
                 if line.get("status") != "active":
                     continue
@@ -659,10 +673,42 @@ def get_live_dfs_prop_lines():
                 stat_val = line.get("stat_value")
                 if p_name and stat_type and stat_val is not None:
                     props_map.setdefault(p_name, {})[stat_type] = float(stat_val)
-    except Exception:
-        pass
+            if props_map:
+                return props_map, " | ".join(diagnostics)
+    except Exception as e:
+        diagnostics.append(f"underdog: {type(e).__name__}")
 
-    return props_map
+    # 3. Cloud-guaranteed fallback: The Odds API (free key in Streamlit Secrets as ODDS_API_KEY)
+    odds_key = st.secrets.get("ODDS_API_KEY", "") if hasattr(st, "secrets") else ""
+    if odds_key:
+        try:
+            ev_r = requests.get(
+                f"https://api.the-odds-api.com/v4/sports/basketball_nba/events?apiKey={odds_key}",
+                timeout=8,
+            )
+            diagnostics.append(f"odds-api events: HTTP {ev_r.status_code}")
+            if ev_r.status_code == 200:
+                markets = "player_points,player_points_rebounds_assists,player_rebounds,player_assists,player_rebounds_assists,player_threes,player_turnovers,player_blocks,player_steals"
+                for ev in ev_r.json()[:8]:
+                    pr = requests.get(
+                        f"https://api.the-odds-api.com/v4/sports/basketball_nba/events/{ev['id']}/odds?apiKey={odds_key}&regions=us,us_dfs&markets={markets}&oddsFormat=american",
+                        timeout=8,
+                    )
+                    if pr.status_code != 200:
+                        continue
+                    for bm in pr.json().get("bookmakers", []):
+                        for mkt in bm.get("markets", []):
+                            s_key = stat_map.get(mkt.get("key"))
+                            if not s_key:
+                                continue
+                            for out in mkt.get("outcomes", []):
+                                if out.get("name") == "Over" and out.get("description") and out.get("point") is not None:
+                                    p_name = out["description"].strip().lower()
+                                    props_map.setdefault(p_name, {}).setdefault(s_key, float(out["point"]))
+        except Exception as e:
+            diagnostics.append(f"odds-api: {type(e).__name__}")
+
+    return props_map, " | ".join(diagnostics)
     #==========================================
 # 2. SIDEBAR CONTROLS
 # ==========================================
@@ -1644,7 +1690,7 @@ elif st.session_state.active_page == "fantasy":
         unsafe_allow_html=True,
     )
 
-    dfs_props_map = get_live_dfs_prop_lines()
+    dfs_props_map, feed_diag = get_live_dfs_prop_lines()
     name_col = "athlete_display_name" if "athlete_display_name" in reg_df.columns else "PLAYER_NAME"
     local_names = set(reg_df[name_col].dropna().unique()) if not reg_df.empty and name_col in reg_df.columns else set()
     board_names = {name.title() for name in dfs_props_map.keys()}
@@ -1668,11 +1714,11 @@ elif st.session_state.active_page == "fantasy":
                 get_live_dfs_prop_lines.clear()
                 st.rerun()
 
-        st.caption(
-            f"📡 Live Board Status: {len(dfs_props_map)} players with active upcoming game lines"
-            if dfs_props_map
-            else "📡 Live Board Status: 0 active lines returned (no games on board or feed rate-limited)"
-        )
+    st.caption(
+    f"📡 Live Board Status: {len(dfs_props_map)} players active on board ({feed_diag})"
+    if dfs_props_map
+    else f"📡 Live Board Status: 0 active lines returned — Diagnostics: {feed_diag}"
+)
 
         p_key = selected_fantasy_player.strip().lower()
         player_props = dfs_props_map.get(p_key, {})
