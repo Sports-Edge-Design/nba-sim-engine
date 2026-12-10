@@ -1836,19 +1836,19 @@ elif st.session_state.active_page == "fantasy":
         p_key = re.sub(r"\s+", " ", re.sub(r"\s+(jr|sr|ii|iii|iv)$", "", re.sub(r"[.\'\-]", "", selected_fantasy_player.strip().lower()))).strip()
         player_props = dfs_props_map.get(p_key, {})
 
-        if player_props:
-            st.markdown(f"### 🎯 Live Upcoming Game Lines — **{selected_fantasy_player}**")
-           st.markdown("""
-            <style>
-            .st-key-page4_lines_grid div[data-testid="stMetric"] {
-                background: linear-gradient(145deg, rgba(14, 34, 62, 0.92), rgba(8, 20, 38, 0.96)) !important;
-                border: 1px solid rgba(56, 189, 248, 0.48) !important;
-                box-shadow: 0 0 15px rgba(56, 189, 248, 0.16) !important;
-                border-radius: 10px !important;
-             }
-            </style>
-            """, unsafe_allow_html=True)
-            with st.container(key="page4_lines_grid"):
+if player_props:
+        st.markdown(f"### 🎯 Live Upcoming Game Lines — **{selected_fantasy_player}**")
+        st.markdown("""
+        <style>
+        .st-key-page4_lines_grid div[data-testid="stMetric"] {
+            background: linear-gradient(145deg, rgba(14, 34, 62, 0.92), rgba(8, 20, 38, 0.96)) !important;
+            border: 1px solid rgba(56, 189, 248, 0.48) !important;
+            box-shadow: 0 0 15px rgba(56, 189, 248, 0.16) !important;
+            border-radius: 10px !important;
+        }
+        </style>
+        """, unsafe_allow_html=True)
+        with st.container(key="page4_lines_grid"):
             m1, m2, m3, m4, m5, m6 = st.columns(6)
             m1.metric("PTS", player_props.get("PTS", "—"))
             m2.metric("PRA", player_props.get("PRA", "—"))
