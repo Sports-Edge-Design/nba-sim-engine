@@ -765,7 +765,8 @@ stat_options = [
     "Points", "Rebounds", "Assists", "PRA", "Reb + Ast",
     "3-Pointers Made", "Turnovers", "Blocks", "Steals",
     "FG Attempted", "3PT Attempted", "Fantasy Score",
-]stat_category = st.sidebar.selectbox("Stat Category", stat_options, index=3)
+]
+stat_category = st.sidebar.selectbox("Stat Category", stat_options, index=3)
 # Auto-populate Benchmark Line from selected player's season average
 _stat_col_map = {
     "Points": "PTS",
