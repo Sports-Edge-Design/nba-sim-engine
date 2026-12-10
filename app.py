@@ -1592,9 +1592,11 @@ elif st.session_state.active_page == "backtest":
                     prior_r = float(pm_hist.mean())
                     blend_r = eb_w_bt * ewma_r + (1.0 - eb_w_bt) * prior_r
 
-                    c_dvp_bt = float(dvp_sub_bt[f"{c_stat}_DVP_MULT"].iloc[0]) if not dvp_sub_bt.empty else 1.0
-                    c_rk_bt = 1.0 + ((int(o_row_bt["DEF_RANK"]) - 15.5) / 14.5) * 0.025
-                    final_r = max(0.001, blend_r * pace_m_bt * rest_m_bt * (0.5 * c_rk_bt + 0.5 * c_dvp_bt))
+                    c_dvp_bt = (
+                        float(dvp_sub_bt[f"{c_stat}_DVP_MULT"].iloc[0])
+                        if (not dvp_sub_bt.empty and f"{c_stat}_DVP_MULT" in dvp_sub_bt.columns)
+                        else 1.0
+                     )
 
                     r36_bt = pm_hist * 36.0 if len(pm_hist) >= 12 else pm_curr * 36.0
                     m36_bt = max(0.25, float(r36_bt.mean()))
