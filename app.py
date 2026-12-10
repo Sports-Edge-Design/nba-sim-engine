@@ -177,21 +177,22 @@ def norm_cdf(x):
     """Standard normal cumulative distribution function without needing scipy."""
     return (1.0 + math.erf(x / math.sqrt(2.0))) / 2.0
 
-def generate_research_projections(sim_results_df, dfs_props_map, min_prob=0.52):
+def generate_research_projections(sim_results_df, dfs_props_map, min_prob=0.62):
     suggestions = []
     if sim_results_df is None or sim_results_df.empty or not dfs_props_map:
         return pd.DataFrame()
 
     tracked_stats = ["PTS", "REB", "AST", "PRA", "3PM"]
 
-   for _, row in sim_results_df.iterrows():
+    for _, row in sim_results_df.iterrows():
         player_name = str(row.get("PLAYER", "")).strip()
         p_key = player_name.lower()
         if p_key not in dfs_props_map:
             continue
 
-     proj_mins = float(row.get("PROJ_MIN", 0.0))
-        if 0.0 < proj_mins < 18.0:
+        proj_mins = float(row.get("PROJ_MIN", 0.0))
+        # Filter out low-minute bench players (< 18 MPG) to avoid skewed UNDER lines
+        if proj_mins < 18.0:
             continue
 
         live_lines = dfs_props_map[p_key]
@@ -201,6 +202,7 @@ def generate_research_projections(sim_results_df, dfs_props_map, min_prob=0.52):
             proj_std = row.get(f"STD_{stat}", max(proj_mean * 0.25, 1.5)) if proj_mean is not None else None
             l15_over_rate = float(row.get(f"L15_{stat}_OVER_RATE", 0.50))
             opp_def_rank = row.get("OPP_DEF_RANK", 15)
+
             if line_val is None or proj_mean is None or line_val == "-":
                 continue
 
@@ -2093,14 +2095,9 @@ elif st.session_state.active_page == "research":
         for p_key, p_df in df_scan[df_scan["_p_key"].isin(dfs_props_map.keys())].groupby("_p_key"):
             if p_key == selected_lower:
                 continue
-         recent_df = p_df.tail(15)
-            min_col = next((c for c in ["MIN", "minutes", "min", "MP"] if c in recent_df.columns), None)
-            if min_col:
-                raw_m = recent_df[min_col].astype(str).apply(lambda x: float(x.split(":")[0]) + float(x.split(":")[1])/60.0 if ":" in x else pd.to_numeric(x, errors="coerce")).dropna()
-                avg_mins = float(raw_m.mean()) if not raw_m.empty else 0.0
-            else:
-                avg_mins = 0.0
-            if 0.0 < avg_mins < 18.0:
+            recent_df = p_df.tail(15)
+            avg_mins = float(pd.to_numeric(recent_df["MIN"], errors="coerce").dropna().mean()) if "MIN" in recent_df.columns else 0.0
+            if np.isnan(avg_mins) or avg_mins < 18.0:
                 continue
 
             t_val = str(p_df["team_abbreviation"].iloc[-1]) if "team_abbreviation" in p_df.columns else "NBA"
