@@ -2064,8 +2064,8 @@ elif st.session_state.active_page == "research":
 
     # 1. Exact Monte Carlo simulation output for the currently selected sidebar player
     if selected_lower and "all_sims" in locals():
-      p_team = reg_df.loc[reg_df["athlete_display_name"] == player_name, "team_abbreviation"].iloc[-1] if ("team_abbreviation" in reg_df.columns and not reg_df[reg_df["athlete_display_name"] == player_name].empty) else "NBA"
-      sel_row = {"PLAYER": player_name, "TEAM": str(p_team)}
+        p_team = reg_df.loc[reg_df["athlete_display_name"] == player_name, "team_abbreviation"].iloc[-1] if ("team_abbreviation" in reg_df.columns and not reg_df[reg_df["athlete_display_name"] == player_name].empty) else "NBA"
+        sel_row = {"PLAYER": player_name, "TEAM": str(p_team)}
         for full_lbl, code in stat_to_code.items():
             if full_lbl in all_sims:
                 sims = all_sims[full_lbl]
