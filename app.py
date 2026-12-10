@@ -56,7 +56,7 @@ st.markdown(
         font-weight: 700 !important;
     }
 
-    /* Unified Glassmorphic Neon Cards (Metrics, Charts & DataFrames) */
+    /* Unified Glassmorphic Neon Cards (Metrics & Charts) */
     div[data-testid="stMetric"] {
         background: linear-gradient(145deg, rgba(15, 23, 42, 0.88), rgba(9, 13, 26, 0.94)) !important;
         border: 1px solid rgba(56, 189, 248, 0.30) !important;
@@ -103,31 +103,12 @@ st.markdown(
         border-color: rgba(56, 189, 248, 0.60) !important;
     }
 
-    /* Matching Rounded Neon Glass Panel & Inner Canvas for DataFrames */
-    div[data-testid="stDataFrame"] {
-        background: linear-gradient(145deg, rgba(15, 23, 42, 0.88), rgba(9, 13, 26, 0.94)) !important;
-        border: 1px solid rgba(56, 189, 248, 0.30) !important;
-        box-shadow: 0 4px 22px rgba(0, 0, 0, 0.5), inset 0 0 16px rgba(56, 189, 248, 0.06) !important;
-        border-radius: 12px !important;
-        overflow: hidden !important;
-        transition: border-color 0.2s ease !important;
-    }
-
-    div[data-testid="stDataFrame"]:hover {
+    /* Custom HUD Table Hover Effect */
+    .hud-table-wrap:hover {
         border-color: rgba(56, 189, 248, 0.60) !important;
     }
-
-    div[data-testid="stDataFrame"] > div,
-    div[data-testid="stDataFrame"] [data-testid="stDataFrameResizable"] {
-        background-color: #090e1c !important;
-        --gdg-bg-cell: #090e1c !important;
-        --gdg-bg-cell-medium: #0c1326 !important;
-        --gdg-bg-header: #0f172a !important;
-        --gdg-bg-header-has-focus: #131d36 !important;
-        --gdg-bg-header-hovered: #131d36 !important;
-        --gdg-border-color: rgba(56, 189, 248, 0.14) !important;
-        --gdg-text-dark: #e2e8f0 !important;
-        --gdg-text-header: #38bdf8 !important;
+    .hud-table tr:hover td {
+        background-color: rgba(56, 189, 248, 0.08) !important;
     }
 
     /* Sidebar Futuristic Panel */
@@ -182,6 +163,36 @@ def go_to_news():
 
 def go_to_stats():
     st.session_state.active_page = "stats"
+
+def render_hud_table(df):
+    header_html = "".join(
+        f"<th style='padding:10px 12px; text-align:left; font-family:Orbitron,sans-serif; font-size:11px; "
+        f"letter-spacing:0.06em; text-transform:uppercase; color:#38bdf8; background:#0f172a; "
+        f"border-bottom:1px solid rgba(56,189,248,0.3); white-space:nowrap;'>{col}</th>"
+        for col in df.columns
+    )
+    rows_html = ""
+    for idx, row in df.iterrows():
+        row_bg = "#090e1c" if idx % 2 == 0 else "#0c1326"
+        cells = "".join(
+            f"<td style='padding:8.5px 12px; font-size:13px; color:#e2e8f0; "
+            f"border-bottom:1px solid rgba(56,189,248,0.10);'>{val}</td>"
+            for val in row
+        )
+        rows_html += f"<tr style='background:{row_bg};'>{cells}</tr>"
+
+    table_html = f"""
+    <div class="hud-table-wrap" style="background:linear-gradient(145deg, rgba(15,23,42,0.88), rgba(9,13,26,0.94));
+                border:1px solid rgba(56,189,248,0.30); border-radius:12px; overflow-x:auto;
+                box-shadow:0 4px 22px rgba(0,0,0,0.5), inset 0 0 16px rgba(56,189,248,0.06);
+                margin-bottom:14px; transition:border-color 0.2s ease;">
+        <table class="hud-table" style="width:100%; border-collapse:collapse; font-family:Inter,sans-serif;">
+            <thead><tr>{header_html}</tr></thead>
+            <tbody>{rows_html}</tbody>
+        </table>
+    </div>
+    """
+    st.markdown(table_html, unsafe_allow_html=True)
 
 # ==========================================
 # 1. CACHED MULTI-SEASON DATA LOADER
@@ -767,7 +778,7 @@ if st.session_state.active_page == "stats":
                 "Median": int(p50),
                 "25%-75%": f"{int(p25)} - {int(p75)}"
             })
-        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        render_hud_table(pd.DataFrame(rows))
 
     with col_right:
         st.markdown(f"### 📈 {stat_category} Sim Distribution")
@@ -972,7 +983,7 @@ if st.session_state.active_page == "stats":
         calc_hit_stats(p_szn_27, "2026-27 Season"),
         calc_hit_stats(p_h2h, f"vs {o_clean} (2025-27)")
     ])
-    st.dataframe(hit_df, use_container_width=True, hide_index=True)
+    render_hud_table(hit_df)
 
     # Bottom Navigation Bar (No Divider Line)
     inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
@@ -1044,7 +1055,7 @@ elif st.session_state.active_page == "news":
         st.markdown(f"### 🏥 {p_team} Injury Report & Impact on {player_name}")
         if impact_breakdown_rows:
             st.markdown("**Historical On/Off Impact Breakdown (When Teammate is OUT):**")
-            st.dataframe(pd.DataFrame(impact_breakdown_rows), use_container_width=True, hide_index=True)
+            render_hud_table(pd.DataFrame(impact_breakdown_rows))
         else:
             st.info(f"No active `OUT` teammates impacting {player_name}'s rotation right now.")
 
@@ -1054,7 +1065,7 @@ elif st.session_state.active_page == "news":
                 {"Player": i["name"], "Status": i["status"], "Injury": i["type"] or "—", "Note": i["comment"]}
                 for i in team_injuries
             ]
-            st.dataframe(pd.DataFrame(inj_summary_rows), use_container_width=True, hide_index=True)
+            render_hud_table(pd.DataFrame(inj_summary_rows))
         else:
             st.caption(f"No players currently listed on {p_team}'s official ESPN injury report.")
 
@@ -1066,7 +1077,7 @@ elif st.session_state.active_page == "news":
                 {"Opponent Player": i["name"], "Status": i["status"], "Injury": i["type"] or "—", "Note": i["comment"]}
                 for i in opp_injuries
             ]
-            st.dataframe(pd.DataFrame(opp_rows), use_container_width=True, hide_index=True)
+            render_hud_table(pd.DataFrame(opp_rows))
         else:
             st.info(f"{o_clean} Injury Report: Clean / None listed")
 
