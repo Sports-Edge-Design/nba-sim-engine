@@ -2040,7 +2040,7 @@ elif st.session_state.active_page == "research":
                     "Median": int(np.percentile(sims, 50)),
                 })
     sim_results_df = pd.DataFrame(sim_rows)
-    render_page_5(sim_results_df, dfs_props_map)
+    render_page_5(sim_results_df, {})
 
 # Bottom Navigation Bar (5 Pages)
 inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
