@@ -1563,19 +1563,7 @@ elif st.session_state.active_page == "backtest":
 
     
     # Bottom Navigation Bar (4 Pages)
-    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
-    b_col1, b_col2, b_col3, b_col4 = st.columns(4)
-    with b_col1:
-        st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
-    with b_col2:
-        st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
-    with b_col3:
-        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
-    with b_col4:
-        st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
-
 elif st.session_state.active_page == "fantasy":
- elif st.session_state.active_page == "fantasy":
     st.button("⬅️ 📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
     st.markdown(
         """
