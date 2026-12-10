@@ -323,7 +323,7 @@ def load_nba_data():
     return reg, hist, ts, dvp
 
 
-@st.cache_data(ttl=600, show_spinner="Fetching upcoming NBA schedule & odds...")
+@st.cache_data(ttl=600, show_spinner="Fetching upcoming NBA schedule & matchup metrics...")
 def get_upcoming_slate(days_ahead=7):
     abbr_fix = {"GSW": "GS", "NYK": "NY", "SAS": "SA", "NOP": "NO", "UTA": "UTAH", "WAS": "WSH"}
     slate = {}
@@ -497,7 +497,7 @@ def get_live_injuries_and_news():
 # ==========================================
 # 2. SIDEBAR CONTROLS
 # ==========================================
-if st.sidebar.button("🔄 Refresh Live Injuries & Odds", use_container_width=True):
+if st.sidebar.button("🔄 Refresh Live Injuries & Schedule", use_container_width=True):
     get_live_injuries_and_news.clear()
     get_upcoming_slate.clear()
     st.rerun()
@@ -544,13 +544,14 @@ override_opponent = st.sidebar.selectbox("Opponent", opp_options)
 override_location = st.sidebar.selectbox("Location", ["AUTO", "HOME", "AWAY", "NEUTRAL"])
 foul_trouble_risk = st.sidebar.selectbox("Foul Trouble Risk", ["Low", "Medium", "High"])
 override_minutes = st.sidebar.number_input("Minutes Override (0 = Auto)", min_value=0.0, max_value=48.0, value=0.0, step=0.5)
-override_spread = st.sidebar.number_input("Spread Override (999 = Auto)", value=999.0, step=0.5)
-override_total = st.sidebar.number_input("Total Override (0 = Auto)", value=0.0, step=0.5)
+override_spread = st.sidebar.number_input("Projected Margin Override (999 = Auto)", value=999.0, step=0.5)
+override_total = st.sidebar.number_input("Projected Game Total Override (0 = Auto)", value=0.0, step=0.5)
 
 # ==========================================
-# 3. RUN SIMULATION & CALCULATE IMPACTS
+# 3. RUN CALIBRATED MONTE CARLO SIMULATION
 # ==========================================
 player_df = reg_df[reg_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
+player_full_hist = hist_df[hist_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
 p_arch = player_df["ARCHETYPE"].iloc[-1]
 p_row = ts_df[ts_df["team_abbreviation"] == p_team].iloc[0]
 
@@ -588,18 +589,20 @@ target_dt = game_info["game_date"]
 is_b2b = ((target_dt - team_games_dates.iloc[-1].normalize()).days == 1) if not team_games_dates.empty else False
 b2b_mult = 0.975 if is_b2b else 1.0
 
+# Calibration #3: Dampened Home/Away Splits (requires >=15 games, 50% regression toward 1.0)
 if override_location == "NEUTRAL":
     loc_str, loc_mult = "NEUTRAL", 1.0
 else:
     is_home = game_info["home"] if override_location == "AUTO" else (override_location == "HOME")
     loc_str = "HOME" if is_home else "AWAY"
     loc_mult = 1.0
-    if "home_away" in player_df.columns:
-        sub_loc = player_df[player_df["home_away"].astype(str).str.lower() == loc_str.lower()]
-        if len(sub_loc) >= 5:
-            all_pra_m = (player_df["PRA"] / player_df["MIN_NUM"]).mean()
+    if "home_away" in player_full_hist.columns:
+        sub_loc = player_full_hist[player_full_hist["home_away"].astype(str).str.lower() == loc_str.lower()]
+        if len(sub_loc) >= 15:
+            all_pra_m = (player_full_hist["PRA"] / player_full_hist["MIN_NUM"]).mean()
             loc_pra_m = (sub_loc["PRA"] / sub_loc["MIN_NUM"]).mean()
-            loc_mult = float(np.clip(loc_pra_m / max(all_pra_m, 0.05), 0.95, 1.05))
+            raw_loc_mult = float(np.clip(loc_pra_m / max(all_pra_m, 0.05), 0.94, 1.06))
+            loc_mult = 1.0 + 0.50 * (raw_loc_mult - 1.0)
 
 szn_usg = float(player_df["USG_PCT"].mean())
 l10_usg = float(player_df["USG_PCT"].tail(10).mean())
@@ -623,7 +626,7 @@ for tm_full in injured_teammates:
         off_g = p_tg[~p_tg["game_id"].isin(tm_games)]
         on_g = p_tg[p_tg["game_id"].isin(tm_games)]
         if len(off_g) >= 3 and len(on_g) >= 3:
-            w = min(1.0, len(off_g) / 12.0)
+            w = min(1.0, len(off_g) / 14.0)
             m_delta = (off_g["MIN_NUM"].mean() - on_g["MIN_NUM"].mean()) * w
             u_delta = (off_g["USG_PCT"].mean() - on_g["USG_PCT"].mean()) * w
             pts_pm_delta = ((off_g["PTS"] / off_g["MIN_NUM"]).mean() - (on_g["PTS"] / on_g["MIN_NUM"]).mean()) * 36.0 * w
@@ -632,7 +635,8 @@ for tm_full in injured_teammates:
             for s in core_stats:
                 on_s = (on_g[s] / on_g["MIN_NUM"]).mean()
                 off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
-                stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.85, 1.25))
+                # Calibration #1: Tighter per-minute on/off caps (0.90 to 1.15) to avoid volume double-counting
+                stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.90, 1.15))
             on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
             impact_breakdown_rows.append({
                 "Absent Teammate": tm_full,
@@ -649,6 +653,12 @@ for tm_full in injured_teammates:
                 "USG% Impact": "0.0%",
                 "PTS/36 Impact": "0.0"
             })
+
+# Calibration #1b: Dampen per-minute rate boost if minutes already jumped > 2.5 mins
+if combined_min_delta > 2.5:
+    for s in core_stats:
+        if stat_on_off[s] > 1.0:
+            stat_on_off[s] = 1.0 + 0.65 * (stat_on_off[s] - 1.0)
 
 player_own_inj = next((inj for inj in team_injuries if inj["name"] == player_name), None)
 restriction_flag = False
@@ -719,12 +729,22 @@ t_mins = np.clip(
     4.0, 53.0
 )
 
+# Calibration #2: Empirical Bayes Shrinkage (k=12) blending 2026-27 EWMA with 2025-27 baseline
+n_curr_gp = len(player_df)
+eb_weight = n_curr_gp / (n_curr_gp + 12.0)
+
 rates_df, proj_rates, dispersion_r = pd.DataFrame(), {}, {}
 for stat in core_stats:
-    per_min = player_df[stat] / player_df["MIN_NUM"]
-    rates_df[stat] = per_min
-    proj_rates[stat] = max(0.001, float(per_min.ewm(span=12, adjust=False).mean().iloc[-1]) * stat_mults[stat])
-    r36 = per_min * 36.0
+    per_min_curr = player_df[stat] / player_df["MIN_NUM"]
+    per_min_hist = player_full_hist[stat] / player_full_hist["MIN_NUM"]
+    rates_df[stat] = per_min_curr
+
+    ewma_curr = float(per_min_curr.ewm(span=12, adjust=False).mean().iloc[-1])
+    base_prior = float(per_min_hist.mean()) if not per_min_hist.empty else ewma_curr
+    blended_rate = (eb_weight * ewma_curr) + ((1.0 - eb_weight) * base_prior)
+
+    proj_rates[stat] = max(0.001, blended_rate * stat_mults[stat])
+    r36 = per_min_hist * 36.0 if len(per_min_hist) >= 12 else per_min_curr * 36.0
     m36 = max(0.25, float(r36.mean()))
     v36 = max(m36 * 1.20, float(r36.var()))
     dispersion_r[stat] = float(np.clip((m36 ** 2) / (v36 - m36), 1.2, 60.0))
@@ -762,13 +782,17 @@ above_prob = float(np.mean(p_sims > benchmark_value) * 100.0)
 below_prob = float(np.mean(p_sims < benchmark_value) * 100.0)
 push_prob = float(np.mean(p_sims == benchmark_value) * 100.0)
 
+# Calibration #4: Pure Statistical Probability Edge vs 50.0% Neutral Baseline
+win_prob = max(above_prob, below_prob)
+prob_edge_vs_50 = win_prob - 50.0
+
 # Futuristic HUD Header
 st.title("🏀 NBA MONTE CARLO ENGINE")
 matchup_display = game_info["matchup"] if override_opponent == "AUTO" else f"{p_team} vs {o_clean} (Override)"
 date_display = game_info["date_label"] if override_opponent == "AUTO" else f"Manual Matchup ({game_info['date_label']})"
 
 st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
-st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Spread: **{expected_margin:+.1f}**  |  Total: **{expected_total:.1f}**")
+st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Proj Margin: **{expected_margin:+.1f}**  |  Proj Total: **{expected_total:.1f}**")
 
 # ==========================================
 # PAGE 1: FULL STATS, MONTE CARLO & CANDLE CHART
@@ -781,19 +805,25 @@ if st.session_state.active_page == "stats":
 
     # Top 5 KPI Metrics
     c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric(f"Projected {stat_category}", f"{proj_mean:.2f}", f"Median: {proj_med}")
-    c2.metric(f"Sim Over {benchmark_value}", f"{above_prob:.1f}%", f"{proj_mean - benchmark_value:+.2f} edge")
-    c3.metric(f"Sim Under {benchmark_value}", f"{below_prob:.1f}%", f"Push: {push_prob:.1f}%" if push_prob > 0 else "No push")
+    c1.metric(f"Projected {stat_category}", f"{proj_mean:.2f}", f"Median: {proj_med} ({proj_mean - benchmark_value:+.2f} vs Line)")
+    c2.metric(f"Sim Above {benchmark_value}", f"{above_prob:.1f}%", f"{above_prob - 50.0:+.1f}% vs 50/50")
+    c3.metric(f"Sim Below {benchmark_value}", f"{below_prob:.1f}%", f"Push: {push_prob:.1f}%" if push_prob > 0 else f"{below_prob - 50.0:+.1f}% vs 50/50")
     c4.metric("Projected Minutes", f"{projected_minutes:.1f}", f"{combined_min_delta + restriction_min_adj:+.1f} adj")
     c5.metric("Projected USG%", f"{projected_usg:.1f}%", f"Szn: {szn_usg:.1f}% ({combined_usg_delta:+.1f}%)")
 
-    # Quick Monte Carlo Simulation Outcome Summary
-    lean_side = "OVER" if above_prob > below_prob else ("UNDER" if below_prob > above_prob else "TOSS-UP")
-    win_prob = max(above_prob, below_prob)
-    confidence_tag = "Strong Lean" if win_prob >= 62.0 else ("Moderate Lean" if win_prob >= 55.0 else "Coin Flip")
+    # Calibrated Monte Carlo Simulation Outcome Summary
+    lean_side = "ABOVE" if above_prob > below_prob else ("BELOW" if below_prob > above_prob else "NEUTRAL")
+    if prob_edge_vs_50 >= 10.0 and n_curr_gp >= 15:
+        confidence_tag = f"High-Confidence Lean (+{prob_edge_vs_50:.1f}% prob edge)"
+    elif prob_edge_vs_50 >= 5.0:
+        confidence_tag = f"Moderate Statistical Lean (+{prob_edge_vs_50:.1f}% prob edge)"
+    else:
+        confidence_tag = f"Low-Variance / Coin Flip (+{prob_edge_vs_50:.1f}% prob edge)"
+
     driver_parts = [
         f"{projected_minutes:.1f} proj mins",
         f"{projected_usg:.1f}% proj USG",
+        f"EB Shrinkage: {eb_weight*100:.0f}% 2027 / {(1-eb_weight)*100:.0f}% Career",
         f"vs #{int(o_row['DEF_RANK'])} Def / {dvp_m['PTS']:.2f}x {p_arch} DvP",
     ]
     if on_off_notes:
@@ -802,8 +832,8 @@ if st.session_state.active_page == "stats":
         driver_parts.append("B2B fatigue (-2.5%)")
 
     st.success(
-        f"🎲 **Monte Carlo Outcome Summary ({stat_category} vs {benchmark_value}):** "
-        f"**{lean_side} {benchmark_value}** ({confidence_tag} — **{above_prob:.1f}% Over** / **{below_prob:.1f}% Under**). "
+        f"🎲 **Calibrated Monte Carlo Summary ({stat_category} vs {benchmark_value}):** "
+        f"**{lean_side} {benchmark_value}** ({confidence_tag} — **{above_prob:.1f}% Above** / **{below_prob:.1f}% Below**). "
         f"Across 30,000 simulations, {player_name} averages **{proj_mean:.2f} {stat_category}** (Median: **{proj_med}**, "
         f"50% core range: **{int(p25_stat)}–{int(p75_stat)}**) driven by {' • '.join(driver_parts)}."
     )
@@ -836,7 +866,7 @@ if st.session_state.active_page == "stats":
             rows.append({
                 "Stat": p_lbl,
                 "Szn/Min": round(float(s_map.mean()), 3),
-                "EWMA/Min": round(float(s_map.ewm(span=12, adjust=False).mean().iloc[-1]), 3),
+                "Calib/Min": round(float(proj_rates[stat_key] / max(stat_mults[stat_key], 0.01)), 3),
                 "Proj Mean": round(float(np.mean(sims)), 2),
                 "Median": int(p50),
                 "25%-75%": f"{int(p25)} - {int(p75)}"
@@ -859,7 +889,7 @@ if st.session_state.active_page == "stats":
             customdata=over_cum,
             hovertemplate=(
                 f"<b>{stat_category}: %{{x}}</b><br>"
-                "Exact Prob: %{y:.1f}% | Over %{x}: %{customdata:.1f}%<extra></extra>"
+                "Exact Prob: %{y:.1f}% | Above %{x}: %{customdata:.1f}%<extra></extra>"
             ),
             name=""
         ))
@@ -899,7 +929,7 @@ if st.session_state.active_page == "stats":
         st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
 
     # ==========================================
-    # HISTORICAL PROP LOG (5 TOP METRICS + NORMAL CANDLE CHART IN MATCHING HUD PANEL)
+    # HISTORICAL GAME LOG (5 TOP METRICS + BAR CHART IN MATCHING HUD PANEL)
     # ==========================================
     stat_col_map = dict(table_specs)
     target_col = stat_col_map[stat_category]
@@ -927,7 +957,7 @@ if st.session_state.active_page == "stats":
     }
     chart_df = window_map[chart_window].copy()
 
-    st.markdown(f"### 🎯 Historical Prop Log — {chart_window} ({stat_category} vs {benchmark_value})")
+    st.markdown(f"### 🎯 Historical Benchmark Log — {chart_window} ({stat_category} vs {benchmark_value})")
 
     if not chart_df.empty:
         vals = chart_df[target_col].values
@@ -940,11 +970,11 @@ if st.session_state.active_page == "stats":
         hit_pct = (above_cnt / total_gp) * 100.0
         win_avg = float(np.mean(vals))
 
-        # 5 Metrics across the top (Hit Rate, Average, Overs/Unders, Avg Minutes, Avg USG%)
+        # 5 Metrics across the top
         m1, m2, m3, m4, m5 = st.columns(5)
-        m1.metric(f"{chart_window} Hit Rate", f"{hit_pct:.1f}%", f"{above_cnt} of {total_gp} Games")
+        m1.metric(f"{chart_window} Above Rate", f"{hit_pct:.1f}%", f"{above_cnt} of {total_gp} Games")
         m2.metric(f"{chart_window} Average", f"{win_avg:.1f}", f"{win_avg - benchmark_value:+.1f} vs Line")
-        m3.metric("Overs / Unders", f"{above_cnt}W - {below_cnt}L", f"Pushes: {push_cnt}")
+        m3.metric("Above / Below", f"{above_cnt}A - {below_cnt}B", f"Exact: {push_cnt}")
         m4.metric("Avg Minutes", f"{chart_df['MIN_NUM'].mean():.1f} min")
         m5.metric("Avg USG%", f"{chart_df['USG_PCT'].mean():.1f}%", f"{chart_df['USG_PCT'].mean() - szn_usg:+.1f}% vs Szn")
 
@@ -1032,12 +1062,12 @@ if st.session_state.active_page == "stats":
 
     def calc_hit_stats(df_sub, label):
         if df_sub.empty:
-            return {"Split": label, "Games": 0, "Above": 0, "Below": 0, "Push": 0, "Above %": "0.0%"}
+            return {"Split": label, "Games": 0, "Above": 0, "Below": 0, "Exact": 0, "Above %": "0.0%"}
         vals_s = df_sub[target_col]
         a_cnt = int((vals_s > benchmark_value).sum())
         b_cnt = int((vals_s < benchmark_value).sum())
         p_cnt = int((vals_s == benchmark_value).sum())
-        return {"Split": label, "Games": len(vals_s), "Above": a_cnt, "Below": b_cnt, "Push": p_cnt, "Above %": f"{(a_cnt / len(vals_s)) * 100.0:.1f}%"}
+        return {"Split": label, "Games": len(vals_s), "Above": a_cnt, "Below": b_cnt, "Exact": p_cnt, "Above %": f"{(a_cnt / len(vals_s)) * 100.0:.1f}%"}
 
     hit_df = pd.DataFrame([
         calc_hit_stats(p_szn_27.tail(5), "Last 5 Games (L5)"),
@@ -1048,7 +1078,7 @@ if st.session_state.active_page == "stats":
     ])
     render_hud_table(hit_df)
 
-    # Bottom Navigation Bar (No Divider Line)
+    # Bottom Navigation Bar
     inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
     b_col1, b_col2 = st.columns(2)
     with b_col1:
@@ -1088,7 +1118,7 @@ elif st.session_state.active_page == "news":
                     <span style="color:#34d399;">{proj_mean:.2f} Mean</span> (Med: {proj_med})
                 </div>
                 <div style="font-size:13px; color:#cbd5e1; line-height:1.65;">
-                    • <b>Sim Probabilities:</b> <span style="color:#34d399;">{above_prob:.1f}% Over</span> / <span style="color:#fb7185;">{below_prob:.1f}% Under</span> (25%–75% Range: <b>{int(p25_stat)}–{int(p75_stat)}</b>)<br>
+                    • <b>Sim Probabilities:</b> <span style="color:#34d399;">{above_prob:.1f}% Above</span> / <span style="color:#fb7185;">{below_prob:.1f}% Below</span> (25%–75% Range: <b>{int(p25_stat)}–{int(p75_stat)}</b>)<br>
                     • <b>Role & Efficiency:</b> {projected_minutes:.1f} Proj Mins • {projected_usg:.1f}% Proj USG • {szn_ts:.1f}% TS% ({fg2_share:.0f}% 2PA / {fg3_share:.0f}% 3PA)<br>
                     • <b>Matchup & Pace:</b> {expected_game_pace:.1f} Proj Pace • {implied_team_pts:.1f} Implied Team Pts • Back-to-Back: <b>{'Yes' if is_b2b else 'No'}</b><br>
                     • <b>Opponent Defense ({o_clean}):</b> #{int(o_row['DEF_RANK'])} Def Rtg • #{int(o_row['REB_RANK'])} Reb • #{int(o_row['AST_RANK'])} Ast • #{int(o_row['FG3_RANK'])} 3PM<br>
@@ -1158,7 +1188,7 @@ elif st.session_state.active_page == "news":
         else:
             st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
 
-    # Bottom Navigation Bar (No Divider Line)
+    # Bottom Navigation Bar
     b_col1, b_col2 = st.columns(2)
     with b_col1:
         st.button("⬅️  📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, type="secondary")
