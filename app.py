@@ -1550,10 +1550,7 @@ elif st.session_state.active_page == "fantasy":
         """,
         unsafe_allow_html=True,
     )
-
     espn_proj_map = get_espn_fantasy_projections(season_year=2027)
-    all_searchable_players = sorted(
-       espn_proj_map = get_espn_fantasy_projections(season_year=2027)
     name_col = "athlete_display_name" if "athlete_display_name" in reg_df.columns else "PLAYER_NAME"
     local_names = set(reg_df[name_col].dropna().unique()) if not reg_df.empty and name_col in reg_df.columns else set()
     all_searchable_players = sorted(list(local_names.union({v["Player"] for v in espn_proj_map.values()})))
