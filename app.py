@@ -10,9 +10,7 @@ from scipy.stats import norm, nbinom
 
 st.set_page_config(page_title="NBA Monte Carlo Engine", page_icon="🏀", layout="wide")
 
-# ==========================================
-# 0. STYLING + WIDE CIRCULAR BOTTOM DOCK
-# ==========================================
+# Balanced full-width laptop & mobile responsive styling
 st.markdown(
     """
     <style>
@@ -21,91 +19,36 @@ st.markdown(
         width: 96% !important;
         margin: 0 auto !important;
         padding-top: 1.5rem !important;
-        padding-bottom: 6rem !important;
+        padding-bottom: 3rem !important;
     }
     div[data-testid="stMetricValue"] {
         font-size: 1.5rem !important;
     }
 
-    /* Bottom dock attached closer to bottom edge with wide icon spacing */
-    .st-key-nav_dock {
-        position: fixed !important;
-        bottom: 6px !important;
-        left: 50% !important;
-        transform: translateX(-50%) !important;
-        z-index: 999 !important;
-        background: rgba(15, 23, 42, 0.94) !important;
-        border: 1px solid #334155 !important;
-        border-radius: 999px !important;
-        padding: 8px 34px !important;
-        backdrop-filter: blur(10px);
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
-        width: min(520px, 94vw) !important;
-    }
-    .st-key-nav_dock [data-testid="stHorizontalBlock"] {
-        gap: 24px !important;
-        align-items: center !important;
-        justify-content: space-between !important;
-    }
-    .st-key-nav_dock [data-testid="column"] {
-        width: auto !important;
-        flex: 1 1 0 !important;
-        min-width: 0 !important;
-        display: flex !important;
-        flex-direction: column !important;
-        align-items: center !important;
-    }
-
-    /* Circular icon buttons */
+    /* Grey rectangular bottom navigation buttons */
     .st-key-nav_stats button,
     .st-key-nav_news button,
     .st-key-nav_backtest button {
-        width: 52px !important;
-        height: 52px !important;
-        min-width: 52px !important;
-        max-width: 52px !important;
-        border-radius: 50% !important;
-        padding: 0 !important;
-        display: flex !important;
-        align-items: center !important;
-        justify-content: center !important;
-        background-color: #1e293b !important;
-        color: #cbd5e1 !important;
-        border: 1px solid #334155 !important;
-        transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+        background-color: #262930 !important;
+        color: #e2e8f0 !important;
+        border: 1px solid #475569 !important;
+        border-radius: 8px !important;
+        padding: 0.55rem 0.9rem !important;
+        font-weight: 600 !important;
     }
     .st-key-nav_stats button:hover,
     .st-key-nav_news button:hover,
     .st-key-nav_backtest button:hover {
-        transform: translateY(-2px);
+        background-color: #333842 !important;
         border-color: #64748b !important;
-        background-color: #273549 !important;
+        color: #ffffff !important;
     }
-    .st-key-nav_stats button p,
-    .st-key-nav_news button p,
-    .st-key-nav_backtest button p {
-        font-size: 1.25rem !important;
-        line-height: 1 !important;
-        margin: 0 !important;
-    }
-
-    /* Active page circle highlight */
     .st-key-nav_stats.active-nav button,
     .st-key-nav_news.active-nav button,
     .st-key-nav_backtest.active-nav button {
-        background-color: #e11d48 !important;
+        background-color: #3b4252 !important;
+        border: 1px solid #94a3b8 !important;
         color: #ffffff !important;
-        border-color: #fb7185 !important;
-        box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.25);
-    }
-
-    .nav-caption {
-        text-align: center;
-        font-size: 0.72rem;
-        color: #94a3b8;
-        margin-top: 3px;
-        letter-spacing: 0.02em;
-        white-space: nowrap;
     }
     </style>
     """,
@@ -180,10 +123,7 @@ def load_nba_data():
 
     reg = hist[hist["season"] == 2027].copy()
 
-    p_profiles = reg.groupby("athlete_display_name", as_index=False).agg(
-        TOT_AST=("AST", "sum"),
-        TOT_REB=("REB", "sum"),
-    )
+    p_profiles = reg.groupby("athlete_display_name", as_index=False).agg(TOT_AST=("AST", "sum"), TOT_REB=("REB", "sum"))
     p_profiles["AST_REB_RATIO"] = p_profiles["TOT_AST"] / np.maximum(p_profiles["TOT_REB"], 1.0)
     p_profiles["ARCHETYPE"] = np.where(
         p_profiles["AST_REB_RATIO"] >= 0.85,
@@ -263,7 +203,7 @@ def load_nba_data():
     dvp_base = reg.merge(game_opps, on=["game_id", "team_abbreviation"], how="inner")
     core_9 = ["PTS", "REB", "AST", "FG3M", "TOV", "BLK", "STL", "FGA", "FG3A"]
     for s in core_9:
-        dvp_base[f"{s}_PM"] = dvp_base[s] / np.maximum(dvp_base["MIN_NUM"], 1.0)
+        dvp_base[f"{s}_PM"] = dvp_base[s] / dvp_base["MIN_NUM"]
 
     dvp_team = dvp_base.groupby(["OPP_TEAM", "ARCHETYPE"], as_index=False).agg(
         **{f"{s}_PM": (f"{s}_PM", "mean") for s in core_9}
@@ -503,7 +443,7 @@ lg_avg_pace = float(ts_df["PACE"].mean())
 expected_game_pace = 0.5 * (float(p_row["PACE"]) + float(o_row["PACE"]))
 pace_mult = float(np.clip(expected_game_pace / lg_avg_pace, 0.93, 1.07))
 implied_team_pts = (expected_total / 2.0) - (expected_margin / 2.0)
-pts_env_ratio = float(np.clip(implied_team_pts / max(float(p_row["TEAM_PPG"]), 1.0), 0.90, 1.10))
+pts_env_ratio = float(np.clip(implied_team_pts / float(p_row["TEAM_PPG"]), 0.90, 1.10))
 env_mult = 0.30 * pace_mult + 0.70 * pts_env_ratio
 
 team_games_dates = reg_df[reg_df["team_abbreviation"] == p_team]["GAME_DT"].drop_duplicates().sort_values()
@@ -520,8 +460,8 @@ else:
     if "home_away" in player_df.columns:
         sub_loc = player_df[player_df["home_away"].astype(str).str.lower() == loc_str.lower()]
         if len(sub_loc) >= 5:
-            all_pra_m = (player_df["PRA"] / np.maximum(player_df["MIN_NUM"], 1.0)).mean()
-            loc_pra_m = (sub_loc["PRA"] / np.maximum(sub_loc["MIN_NUM"], 1.0)).mean()
+            all_pra_m = (player_df["PRA"] / player_df["MIN_NUM"]).mean()
+            loc_pra_m = (sub_loc["PRA"] / sub_loc["MIN_NUM"]).mean()
             loc_mult = float(np.clip(loc_pra_m / max(all_pra_m, 0.05), 0.95, 1.05))
 
 szn_usg = float(player_df["USG_PCT"].mean())
@@ -549,15 +489,12 @@ for tm_full in injured_teammates:
             w = min(1.0, len(off_g) / 12.0)
             m_delta = (off_g["MIN_NUM"].mean() - on_g["MIN_NUM"].mean()) * w
             u_delta = (off_g["USG_PCT"].mean() - on_g["USG_PCT"].mean()) * w
-            pts_pm_delta = (
-                (off_g["PTS"] / np.maximum(off_g["MIN_NUM"], 1.0)).mean()
-                - (on_g["PTS"] / np.maximum(on_g["MIN_NUM"], 1.0)).mean()
-            ) * 36.0 * w
+            pts_pm_delta = ((off_g["PTS"] / off_g["MIN_NUM"]).mean() - (on_g["PTS"] / on_g["MIN_NUM"]).mean()) * 36.0 * w
             combined_min_delta += m_delta
             combined_usg_delta += u_delta
             for s in core_stats:
-                on_s = (on_g[s] / np.maximum(on_g["MIN_NUM"], 1.0)).mean()
-                off_s = (off_g[s] / np.maximum(off_g["MIN_NUM"], 1.0)).mean()
+                on_s = (on_g[s] / on_g["MIN_NUM"]).mean()
+                off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
                 stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.85, 1.25))
             on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
             impact_breakdown_rows.append(
@@ -652,7 +589,7 @@ t_mins = np.clip(
 
 rates_df, proj_rates, dispersion_r = pd.DataFrame(), {}, {}
 for stat in core_stats:
-    per_min = player_df[stat] / np.maximum(player_df["MIN_NUM"], 1.0)
+    per_min = player_df[stat] / player_df["MIN_NUM"]
     rates_df[stat] = per_min
     proj_rates[stat] = max(0.001, float(per_min.ewm(span=12, adjust=False).mean().iloc[-1]) * stat_mults[stat])
     r36 = per_min * 36.0
@@ -713,7 +650,6 @@ table_specs = [
 stat_col_map = dict(table_specs)
 target_col = stat_col_map[stat_category]
 
-# Shared historical game log prep
 p_hist = hist_df[hist_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
 norm_map = {
     "SAS": "SA",
@@ -739,9 +675,7 @@ opp_lookup = opp_lookup[opp_lookup["team_abbreviation_x"] != opp_lookup["team_ab
 p_hist = p_hist.merge(opp_lookup, on=["game_id", "team_abbreviation"], how="left")
 p_hist["OPP_NORM"] = p_hist["DERIVED_OPP"].map(lambda x: norm_map.get(str(x), str(x)))
 
-# ==========================================
-# HEADER
-# ==========================================
+# Header
 st.title("🏀 NBA Monte Carlo Player Simulation Engine")
 matchup_display = game_info["matchup"] if override_opponent == "AUTO" else f"{p_team} vs {o_clean} (Override)"
 date_display = game_info["date_label"] if override_opponent == "AUTO" else f"Manual Matchup ({game_info['date_label']})"
@@ -802,7 +736,7 @@ if st.session_state.active_page == "stats":
         for p_lbl, stat_key in table_specs:
             sims = all_sims[p_lbl]
             p25, p50, p75 = np.percentile(sims, [25, 50, 75])
-            s_map = player_df[stat_key] / np.maximum(player_df["MIN_NUM"], 1.0)
+            s_map = player_df[stat_key] / player_df["MIN_NUM"]
             rows.append(
                 {
                     "Stat": p_lbl,
@@ -870,114 +804,65 @@ if st.session_state.active_page == "stats":
         )
         st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
 
-    # Historical Prop Log (5 metrics across row, Usage Rate on far right next to Avg Minutes)
-    st.markdown(f"### 🎯 Historical Prop Log — {chart_window} ({stat_category} vs {benchmark_value})")
-    if chart_window == "L5":
-        log_df = p_hist.tail(5)
-    elif chart_window == "L10":
-        log_df = p_hist.tail(10)
-    elif chart_window == "L20":
-        log_df = p_hist.tail(20)
-    elif chart_window == "H2H vs Opp":
-        log_df = p_hist[p_hist["OPP_NORM"] == target_opp]
-    else:
-        log_df = p_hist[p_hist["season"] == 2027]
-
-    if not log_df.empty:
-        vals = log_df[target_col].to_numpy()
-        hits = int(np.sum(vals > benchmark_value))
-        misses = int(np.sum(vals < benchmark_value))
-        pushes = int(np.sum(vals == benchmark_value))
-        hit_rate = (hits / max(hits + misses, 1)) * 100.0
-        avg_val = float(np.mean(vals))
-        avg_min = float(log_df["MIN_NUM"].mean())
-        avg_usg = float(log_df["USG_PCT"].mean())
-
-        k1, k2, k3, k4, k5 = st.columns(5)
-        k1.metric("Hit Rate", f"{hit_rate:.1f}%", f"{hits} of {len(vals)} Games")
-        k2.metric("Window Average", f"{avg_val:.1f}", f"{avg_val - benchmark_value:+.1f} vs Line")
-        k3.metric("Overs / Unders", f"{hits}W - {misses}L", f"Pushes: {pushes}")
-        k4.metric("Avg Minutes", f"{avg_min:.1f} min", f"Proj: {projected_minutes:.1f}")
-        k5.metric("Usage Rate", f"{avg_usg:.1f}%", f"Proj: {projected_usg:.1f}%")
-
-        labels = [
-            f"{pd.Timestamp(dt).strftime('%m/%d')}\nvs {opp}"
-            for dt, opp in zip(log_df["GAME_DT"], log_df["OPP_NORM"])
-        ]
-        bar_colors = ["#4ade80" if v > benchmark_value else "#f87171" for v in vals]
-
-        fig_log = go.Figure()
-        fig_log.add_trace(
-            go.Bar(
-                x=labels,
-                y=vals,
-                text=vals.astype(int),
-                textposition="outside",
-                marker_color=bar_colors,
-                hovertemplate="<b>%{x}</b><br>" + f"{stat_category}: %{{y}}<extra></extra>",
-            )
-        )
-        fig_log.add_hline(
-            y=benchmark_value,
-            line_dash="dash",
-            line_color="#94a3b8",
-            annotation_text=f"Line: {benchmark_value}",
-            annotation_position="top right",
-        )
-        fig_log.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="#0e1117",
-            plot_bgcolor="#0e1117",
-            height=460,
-            margin=dict(l=20, r=20, t=35, b=35),
-            yaxis_title=stat_category,
-            hovermode="closest",
-            dragmode=False,
-            showlegend=False,
-        )
-        st.plotly_chart(fig_log, use_container_width=True, config={"displayModeBar": False})
-    else:
-        st.info("No historical games match the selected window yet.")
-
 # ==========================================
-# PAGE 2: X PROJECTIONS & PROP LINES ONLY
+# PAGE 2: NEWS & X PROJECTIONS
 # ==========================================
 elif st.session_state.active_page == "news":
-    st.markdown(f"### 𝕏 Projections & Prop Lines — {player_name} ({p_team} vs {o_clean})")
-    st.caption(
-        "Focused X searches strictly for how the player will project/play in rotation & usage alongside prop lines."
-    )
+    st.markdown(f"### 📰 Live News, Injury Impact & X Projections — {player_name}")
 
-    q_play = quote_plus(f'"{player_name}" (minutes OR rotation OR usage OR starting OR projection) {p_team}')
-    q_props = quote_plus(f'"{player_name}" (prop OR props OR over OR under OR line) ({stat_category} OR PRA OR PTS OR REB OR AST)')
-    q_matchup_props = quote_plus(f'"{player_name}" "{o_clean}" (prop OR props OR projection OR line)')
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Projected Minutes", f"{projected_minutes:.1f} min", f"{combined_min_delta + restriction_min_adj:+.1f} min impact")
+    m2.metric("Projected USG%", f"{projected_usg:.1f}%", f"{combined_usg_delta:+.1f}% from OUTs")
+    m3.metric("Active OUT Teammates", f"{len(injured_teammates)}", p_team)
+    opp_inj = injuries_map.get(o_clean, [])
+    m4.metric("Opponent Listed Injuries", f"{len(opp_inj)}", o_clean)
 
-    x1, x2, x3 = st.columns(3)
-    with x1:
-        st.link_button(
-            "𝕏 How He Will Play (Role & Usage)",
-            f"https://x.com/search?q={q_play}&src=typed_query&f=live",
-            use_container_width=True,
-        )
-    with x2:
-        st.link_button(
-            f"𝕏 {stat_category} Prop Lines",
-            f"https://x.com/search?q={q_props}&src=typed_query&f=live",
-            use_container_width=True,
-        )
-    with x3:
-        st.link_button(
-            f"𝕏 vs {o_clean} Props & Projections",
-            f"https://x.com/search?q={q_matchup_props}&src=typed_query&f=live",
-            use_container_width=True,
-        )
+    col_inj, col_news = st.columns([1, 1.2])
 
-    st.markdown("#### 🎯 Current Model Reference")
-    r1, r2, r3, r4 = st.columns(4)
-    r1.metric(f"Proj {stat_category}", f"{proj_mean:.2f}", f"Line: {benchmark_value}")
-    r2.metric("Sim Over %", f"{above_prob:.1f}%", f"Under: {below_prob:.1f}%")
-    r3.metric("Proj Minutes", f"{projected_minutes:.1f}", f"{combined_min_delta + restriction_min_adj:+.1f} adj")
-    r4.metric("Proj USG%", f"{projected_usg:.1f}%", f"{combined_usg_delta:+.1f}% adj")
+    with col_inj:
+        st.markdown(f"#### 🏥 {p_team} Injury Report")
+        if team_injuries:
+            for item in team_injuries:
+                st.write(
+                    f"**{item['name']}** — `{item['status']}`"
+                    + (f" ({item['comment']})" if item["comment"] else "")
+                )
+        else:
+            st.info(f"No players currently listed on {p_team}'s official ESPN injury report.")
+
+        # Empty/left card box with X projections & prop lines applied inside
+        st.markdown("#### 𝕏 Projections & Prop Lines")
+        with st.container(border=True):
+            st.caption(f"Live X feeds for how {player_name} will project/play and current prop lines.")
+            q_role = quote_plus(f'"{player_name}" (minutes OR rotation OR usage OR starting OR projection) {p_team}')
+            q_props = quote_plus(f'"{player_name}" (prop OR props OR over OR under OR line) ({stat_category} OR PRA OR PTS OR REB OR AST)')
+            st.link_button(
+                "𝕏 How He Will Play (Role & Usage)",
+                f"https://x.com/search?q={q_role}&src=typed_query&f=live",
+                use_container_width=True,
+            )
+            st.link_button(
+                f"𝕏 {stat_category} Prop Lines",
+                f"https://x.com/search?q={q_props}&src=typed_query&f=live",
+                use_container_width=True,
+            )
+
+    with col_news:
+        st.markdown(f"#### 📢 Latest Headlines ({player_name}, {p_team}, {o_clean})")
+        relevant_news = [
+            n
+            for n in live_news
+            if (player_name in n["tags"])
+            or (p_team in n["tags"])
+            or (o_clean in n["tags"])
+            or (player_name.lower() in f"{n['headline']} {n['description']}".lower())
+        ]
+        display_news = relevant_news[:8] if relevant_news else live_news[:6]
+        for art in display_news:
+            st.markdown(f"**{art['headline']}**")
+            if art["description"]:
+                st.caption(art["description"])
+            st.divider()
 
 # ==========================================
 # PAGE 3: WALK-FORWARD BACKTESTING
@@ -1060,40 +945,16 @@ else:
         st.info("Not enough prior games for this player to run a walk-forward backtest yet.")
 
 # ==========================================
-# WIDE CIRCULAR BOTTOM NAVIGATION DOCK
+# BOTTOM GREY RECTANGULAR NAVIGATION
 # ==========================================
-with st.container(key="nav_dock"):
-    n1, n2, n3 = st.columns(3)
-
-    with n1:
-        st.button(
-            "📊",
-            key="nav_stats",
-            help="Stats & Projections",
-            on_click=set_page,
-            args=("stats",),
-        )
-        st.markdown('<div class="nav-caption">Stats</div>', unsafe_allow_html=True)
-
-    with n2:
-        st.button(
-            "𝕏",
-            key="nav_news",
-            help="X Projections & Prop Lines",
-            on_click=set_page,
-            args=("news",),
-        )
-        st.markdown('<div class="nav-caption">X Props</div>', unsafe_allow_html=True)
-
-    with n3:
-        st.button(
-            "🧪",
-            key="nav_backtest",
-            help="Backtesting",
-            on_click=set_page,
-            args=("backtest",),
-        )
-        st.markdown('<div class="nav-caption">Backtest</div>', unsafe_allow_html=True)
+st.divider()
+b1, b2, b3 = st.columns(3)
+with b1:
+    st.button("📊 Statistics & Projections", key="nav_stats", use_container_width=True, on_click=set_page, args=("stats",))
+with b2:
+    st.button("📰 Live News & X Projections", key="nav_news", use_container_width=True, on_click=set_page, args=("news",))
+with b3:
+    st.button("🧪 Walk-Forward Backtest", key="nav_backtest", use_container_width=True, on_click=set_page, args=("backtest",))
 
 active_key = f"nav_{st.session_state.active_page}"
 st.markdown(
