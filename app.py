@@ -562,11 +562,10 @@ def get_espn_fantasy_projections(season_year=2027):
     return proj_lookup
 @st.cache_data(ttl=900, show_spinner="Fetching live DFS prop lines...")
 def get_live_dfs_prop_lines():
-    """Fetches public NBA player prop lines for upcoming games across all 11 stats."""
-    url = "https://api.prizepicks.com/projections?league_id=7&per_page=1000&single_stat=true"
-    headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+    """Fetches public NBA player prop lines from PrizePicks with Underdog Fantasy fallback."""
     props_map = {}
     stat_map = {
+        # PrizePicks labels
         "Points": "PTS",
         "Pts+Rebs+Asts": "PRA",
         "Rebounds": "REB",
@@ -578,25 +577,91 @@ def get_live_dfs_prop_lines():
         "Steals": "STL",
         "FG Attempted": "FGA",
         "3-PT Attempted": "3PA",
+        # Underdog Fantasy stat keys
+        "points": "PTS",
+        "pts_rebs_asts": "PRA",
+        "rebounds": "REB",
+        "assists": "AST",
+        "rebounds_assists": "RA",
+        "three_points_made": "3PM",
+        "turnovers": "TOV",
+        "blocks": "BLK",
+        "steals": "STL",
+        "field_goals_attempted": "FGA",
+        "three_points_attempted": "3PA",
+    }
+
+    # 1. Try PrizePicks public projections endpoint
+    pp_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": "https://app.prizepicks.com/",
+        "Origin": "https://app.prizepicks.com",
     }
     try:
-        resp = requests.get(url, headers=headers, timeout=10).json()
-        players = {}
-        for item in resp.get("included", []):
-            if item.get("type") == "new_player":
-                players[item.get("id")] = item.get("attributes", {}).get("name", "")
-        for proj in resp.get("data", []):
-            attrs = proj.get("attributes", {})
-            if attrs.get("odds_type", "standard") != "standard":
-                continue
-            stat_type = stat_map.get(attrs.get("stat_type"))
-            line_score = attrs.get("line_score")
-            p_id = proj.get("relationships", {}).get("new_player", {}).get("data", {}).get("id")
-            p_name = players.get(p_id, "").strip().lower()
-            if p_name and stat_type and line_score is not None:
-                props_map.setdefault(p_name, {})[stat_type] = float(line_score)
+        r = requests.get(
+            "https://api.prizepicks.com/projections?league_id=7&per_page=1000&single_stat=true",
+            headers=pp_headers,
+            timeout=8,
+        )
+        if r.status_code == 200:
+            resp = r.json()
+            players = {
+                item.get("id"): item.get("attributes", {}).get("name", "")
+                for item in resp.get("included", [])
+                if item.get("type") == "new_player"
+            }
+            for proj in resp.get("data", []):
+                attrs = proj.get("attributes", {})
+                if attrs.get("odds_type", "standard") != "standard":
+                    continue
+                stat_type = stat_map.get(attrs.get("stat_type"))
+                line_score = attrs.get("line_score")
+                p_id = proj.get("relationships", {}).get("new_player", {}).get("data", {}).get("id")
+                p_name = players.get(p_id, "").strip().lower()
+                if p_name and stat_type and line_score is not None:
+                    props_map.setdefault(p_name, {})[stat_type] = float(line_score)
     except Exception:
         pass
+
+    
+    # 2. Fallback: Underdog Fantasy public over/under lines feed (cloud-friendly)
+    ud_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept": "application/json",
+    }
+    try:
+        r2 = requests.get(
+            "https://api.underdogfantasy.com/beta/v5/over_under_lines",
+            headers=ud_headers,
+            timeout=10,
+        )
+        if r2.status_code == 200:
+            ud = r2.json()
+            players = {
+                p.get("id"): f"{p.get('first_name', '')} {p.get('last_name', '')}".strip().lower()
+                for p in ud.get("players", [])
+                if p.get("sport_id") == "NBA"
+            }
+            appearances = {
+                a.get("id"): a.get("player_id")
+                for a in ud.get("appearances", [])
+            }
+            for line in ud.get("over_under_lines", []):
+                if line.get("status") != "active":
+                    continue
+                ou = line.get("over_under", {})
+                app_stat = ou.get("appearance_stat", {})
+                p_id = appearances.get(app_stat.get("appearance_id"))
+                p_name = players.get(p_id, "")
+                stat_type = stat_map.get(app_stat.get("stat"))
+                stat_val = line.get("stat_value")
+                if p_name and stat_type and stat_val is not None:
+                    props_map.setdefault(p_name, {})[stat_type] = float(stat_val)
+    except Exception:
+        pass
+
     return props_map
     #==========================================
 # 2. SIDEBAR CONTROLS
