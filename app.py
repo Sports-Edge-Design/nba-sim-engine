@@ -793,7 +793,7 @@ with st.sidebar.expander("⚙️ Manual Matchup Overrides", expanded=False):
         ["AUTO"] + sorted(ts_df["team_abbreviation"].dropna().unique().tolist())
     )
     override_location = st.selectbox("Location", ["AUTO", "HOME", "AWAY", "NEUTRAL"])
-    foul_risk = st.selectbox("Foul Risk", ["Low", "Moderate", "High"])
+    foul_risk = st.selectbox("foul_trouble_risk", ["Low", "Moderate", "High"])
     override_minutes = st.number_input("Minutes Override (0 = Auto)", min_value=0.0, max_value=48.0, value=0.0, step=0.5)
     override_spread = st.number_input("Projected Margin Override (999 = Auto)", min_value=-50.0, max_value=999.0, value=999.0, step=0.5)
     override_total = st.number_input("Projected Game Total Override (0 = Auto)", min_value=0.0, max_value=300.0, value=0.0, step=0.5)
