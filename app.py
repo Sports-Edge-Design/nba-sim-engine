@@ -1591,8 +1591,7 @@ elif st.session_state.active_page == "backtest":
                     comps = [(target_col, 1.0)]
 
                 sim_tot_bt = np.zeros(bt_sims)
-
-                 for c_stat, c_weight in comps:
+                for c_stat, c_weight in comps:
                     pm_curr = train[c_stat] / train["MIN_NUM"]
                     pm_hist = (train_all[c_stat] / train_all["MIN_NUM"]) if not train_all.empty else pm_curr
                     if len(pm_hist) >= 10:
