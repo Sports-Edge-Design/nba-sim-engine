@@ -103,7 +103,7 @@ st.markdown(
         border-color: rgba(56, 189, 248, 0.60) !important;
     }
 
-    /* Matching Rounded Neon Glass Panel for DataFrames */
+    /* Matching Rounded Neon Glass Panel & Inner Canvas for DataFrames */
     div[data-testid="stDataFrame"] {
         background: linear-gradient(145deg, rgba(15, 23, 42, 0.88), rgba(9, 13, 26, 0.94)) !important;
         border: 1px solid rgba(56, 189, 248, 0.30) !important;
@@ -115,6 +115,19 @@ st.markdown(
 
     div[data-testid="stDataFrame"]:hover {
         border-color: rgba(56, 189, 248, 0.60) !important;
+    }
+
+    div[data-testid="stDataFrame"] > div,
+    div[data-testid="stDataFrame"] [data-testid="stDataFrameResizable"] {
+        background-color: #090e1c !important;
+        --gdg-bg-cell: #090e1c !important;
+        --gdg-bg-cell-medium: #0c1326 !important;
+        --gdg-bg-header: #0f172a !important;
+        --gdg-bg-header-has-focus: #131d36 !important;
+        --gdg-bg-header-hovered: #131d36 !important;
+        --gdg-border-color: rgba(56, 189, 248, 0.14) !important;
+        --gdg-text-dark: #e2e8f0 !important;
+        --gdg-text-header: #38bdf8 !important;
     }
 
     /* Sidebar Futuristic Panel */
@@ -132,8 +145,9 @@ st.markdown(
         backdrop-filter: blur(6px) !important;
     }
 
-    /* Futuristic Navigation Buttons */
-    div.stButton > button {
+    /* Futuristic Navigation & Link Buttons */
+    div.stButton > button,
+    div[data-testid="stLinkButton"] > a {
         background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(22, 33, 56, 0.88)) !important;
         border: 1px solid rgba(56, 189, 248, 0.35) !important;
         color: #e2e8f0 !important;
@@ -144,7 +158,8 @@ st.markdown(
         transition: all 0.2s ease !important;
     }
 
-    div.stButton > button:hover:not(:disabled) {
+    div.stButton > button:hover:not(:disabled),
+    div[data-testid="stLinkButton"] > a:hover {
         border-color: #38bdf8 !important;
         color: #ffffff !important;
         box-shadow: 0 0 18px rgba(56, 189, 248, 0.35) !important;
