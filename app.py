@@ -206,8 +206,7 @@ def generate_research_projections(sim_results_df, dfs_props_map, min_prob=0.62):
 
             line_val = float(line_val)
             edge = proj_mean - line_val
-            z_score = edge / proj_std
-
+            z_score = edge / max(float(proj_std or 0.35), 0.35)
             prob_over = norm_cdf(z_score)
             prob_under = 1.0 - prob_over
 
@@ -2027,16 +2026,7 @@ elif st.session_state.active_page == "fantasy":
                 render_hud_table(pd.DataFrame(cat_rows))
             else:
                 st.info(f"No **{selected_stat_cat}** lines are posted on the board yet.")
-elif st.session_state.active_page == "research":
-    dfs_props_map, _ = get_live_dfs_prop_lines()
-    stat_to_code = {
-        "Points": "PTS",
-        "Rebounds": "REB",
-        "Assists": "AST",
-        "PRA": "PRA",
-        "3-Pointers Made": "3PM",
-    }
-    slate_rows = []
+
 elif st.session_state.active_page == "research":
     dfs_props_map, _ = get_live_dfs_prop_lines()
     stat_to_code = {
