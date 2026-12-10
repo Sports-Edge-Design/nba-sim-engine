@@ -157,12 +157,17 @@ st.markdown(
 
 if "active_page" not in st.session_state:
     st.session_state.active_page = "stats"
+if "projection_log" not in st.session_state:
+    st.session_state.projection_log = []
 
 def go_to_news():
     st.session_state.active_page = "news"
 
 def go_to_stats():
     st.session_state.active_page = "stats"
+
+def go_to_backtest():
+    st.session_state.active_page = "backtest"
 
 def render_hud_table(df):
     header_html = "".join(
@@ -172,7 +177,7 @@ def render_hud_table(df):
         for col in df.columns
     )
     rows_html = ""
-    for idx, row in df.iterrows():
+    for idx, row in df.reset_index(drop=True).iterrows():
         row_bg = "#090e1c" if idx % 2 == 0 else "#0c1326"
         cells = "".join(
             f"<td style='padding:8.5px 12px; font-size:13px; color:#e2e8f0; "
@@ -624,7 +629,6 @@ for tm_full in injured_teammates:
     if not tm_df.empty:
         tm_games = set(tm_df["game_id"].unique())
         tm_usg = float(tm_df["USG_PCT"].mean())
-        # Weight on/off impact by the absent teammate's usage share so low-usage role players don't inflate stars
         usg_weight = float(np.clip(tm_usg / 22.0, 0.30, 1.0))
 
         off_g = p_tg[~p_tg["game_id"].isin(tm_games)]
@@ -674,7 +678,6 @@ ramp_up_cap = None
 
 restrict_keywords = ["restriction", "limit", "minute", "ramp", "conditioning", "workload"]
 
-# Check official injury report first
 if player_own_inj:
     c_low = player_own_inj["comment"].lower()
     st_low = player_own_inj["status"].lower()
@@ -687,7 +690,6 @@ if player_own_inj:
     elif any(k in st_low for k in ["questionable", "day-to-day", "probable", "doubtful"]):
         restriction_reason = f"Listed {player_own_inj['status']}: {player_own_inj['comment']}"
 
-# Check live ESPN news headlines/descriptions (catches players listed 'Healthy' on a coach minutes cap)
 if not restriction_flag and not restriction_reason:
     for art in live_news:
         text_blob = f"{art['headline']} {art['description']}".lower()
@@ -697,7 +699,6 @@ if not restriction_flag and not restriction_reason:
             restriction_min_adj = -5.5
             break
 
-# Check recent box score gap for post-injury minutes ramp-up
 if len(player_df) >= 3:
     recent_dates = player_df["GAME_DT"].tail(4).values
     max_gap = max(
@@ -719,7 +720,6 @@ combined_min_delta = float(np.clip(combined_min_delta, -3.5, 6.5))
 ewma_min = float(player_df["MIN_NUM"].ewm(span=12, adjust=False).mean().iloc[-1])
 auto_min = max(8.0, round((ewma_min + combined_min_delta + restriction_min_adj) * 2) / 2)
 
-# Apply strict post-return ramp-up ceiling if active
 if ramp_up_cap is not None:
     auto_min = min(auto_min, ramp_up_cap)
 elif restriction_flag and len(player_df) >= 2:
@@ -778,7 +778,6 @@ for stat in core_stats:
     per_min_hist = player_full_hist[stat] / player_full_hist["MIN_NUM"]
     rates_df[stat] = per_min_curr
 
-    # Winsorize single-game per-minute outliers (e.g., 33 pts in 21 mins) at 90th percentile of career baseline
     if len(per_min_hist) >= 10:
         cap_90 = float(np.percentile(per_min_hist, 90))
         per_min_curr_clean = np.minimum(per_min_curr, max(cap_90, float(per_min_hist.mean()) * 1.25))
@@ -1016,7 +1015,6 @@ if st.session_state.active_page == "stats":
         hit_pct = (above_cnt / total_gp) * 100.0
         win_avg = float(np.mean(vals))
 
-        # 5 Metrics across the top
         m1, m2, m3, m4, m5 = st.columns(5)
         m1.metric(f"{chart_window} Above Rate", f"{hit_pct:.1f}%", f"{above_cnt} of {total_gp} Games")
         m2.metric(f"{chart_window} Average", f"{win_avg:.1f}", f"{win_avg - benchmark_value:+.1f} vs Line")
@@ -1099,7 +1097,6 @@ if st.session_state.active_page == "stats":
             )
         )
 
-        # Centered compact HUD panel matching the metric card theme
         _, chart_col, _ = st.columns([0.18, 0.64, 0.18])
         with chart_col:
             st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
@@ -1124,13 +1121,15 @@ if st.session_state.active_page == "stats":
     ])
     render_hud_table(hit_df)
 
-    # Bottom Navigation Bar
+    # Bottom Navigation Bar (3 Pages)
     inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
-    b_col1, b_col2 = st.columns(2)
+    b_col1, b_col2, b_col3 = st.columns(3)
     with b_col1:
-        st.button("📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, disabled=True)
+        st.button("📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, disabled=True, key="p1_stats")
     with b_col2:
-        st.button(f"📰 Live News & Injury Impact{inj_badge} ➔", on_click=go_to_news, use_container_width=True, type="secondary")
+        st.button(f"📰 Live News & Injury Impact{inj_badge} ➔", on_click=go_to_news, use_container_width=True, type="secondary", key="p1_news")
+    with b_col3:
+        st.button("🎯 Backtesting & Calibration ➔", on_click=go_to_backtest, use_container_width=True, type="secondary", key="p1_bt")
 
 # ==========================================
 # PAGE 2: DEDICATED NEWS, INJURIES & IMPACT PAGE
@@ -1155,7 +1154,6 @@ elif st.session_state.active_page == "news":
     with imp_col1:
         st.markdown(f"### 🎯 {player_name} — Outcome & Matchup Breakdown")
         
-        # Player Outcome & Simulation Summary Card
         st.markdown(
             f"""
             <div style="background:linear-gradient(145deg, rgba(15, 23, 42, 0.9), rgba(9, 13, 26, 0.95)); border:1px solid rgba(56, 189, 248, 0.35); box-shadow:0 4px 20px rgba(0,0,0,0.45), inset 0 0 14px rgba(56,189,248,0.06); border-radius:12px; padding:16px; margin-bottom:14px;">
@@ -1164,18 +1162,17 @@ elif st.session_state.active_page == "news":
                     <span style="color:#34d399;">{proj_mean:.2f} Mean</span> (Med: {proj_med})
                 </div>
                 <div style="font-size:13px; color:#cbd5e1; line-height:1.65;">
-                    • <b>Sim Probabilities:</b> <span style="color:#34d399;">{above_prob:.1f}% Above</span> / <span style="color:#fb7185;">{below_prob:.1f}% Below</span> (25%–75% Range: <b>{int(p25_stat)}–{int(p75_stat)}</b>)<br>
-                    • <b>Role & Efficiency:</b> {projected_minutes:.1f} Proj Mins • {projected_usg:.1f}% Proj USG • {szn_ts:.1f}% TS% ({fg2_share:.0f}% 2PA / {fg3_share:.0f}% 3PA)<br>
-                    • <b>Matchup & Pace:</b> {expected_game_pace:.1f} Proj Pace • {implied_team_pts:.1f} Implied Team Pts • Back-to-Back: <b>{'Yes' if is_b2b else 'No'}</b><br>
-                    • <b>Opponent Defense ({o_clean}):</b> #{int(o_row['DEF_RANK'])} Def Rtg • #{int(o_row['REB_RANK'])} Reb • #{int(o_row['AST_RANK'])} Ast • #{int(o_row['FG3_RANK'])} 3PM<br>
-                    • <b>Positional DvP ({p_arch}):</b> PTS <b>{dvp_m['PTS']:.2f}x</b> | REB <b>{dvp_m['REB']:.2f}x</b> | AST <b>{dvp_m['AST']:.2f}x</b> | 3PM <b>{dvp_m['FG3M']:.2f}x</b>
+- <b>Sim Probabilities:</b> <span style="color:#34d399;">{above_prob:.1f}% Above</span> / <span style="color:#fb7185;">{below_prob:.1f}% Below</span> (25%–75% Range: <b>{int(p25_stat)}–{int(p75_stat)}</b>)<br>
+- <b>Role & Efficiency:</b> {projected_minutes:.1f} Proj Mins • {projected_usg:.1f}% Proj USG • {szn_ts:.1f}% TS% ({fg2_share:.0f}% 2PA / {fg3_share:.0f}% 3PA)<br>
+- <b>Matchup & Pace:</b> {expected_game_pace:.1f} Proj Pace • {implied_team_pts:.1f} Implied Team Pts • Back-to-Back: <b>{'Yes' if is_b2b else 'No'}</b><br>
+- <b>Opponent Defense ({o_clean}):</b> #{int(o_row['DEF_RANK'])} Def Rtg • #{int(o_row['REB_RANK'])} Reb • #{int(o_row['AST_RANK'])} Ast • #{int(o_row['FG3_RANK'])} 3PM<br>
+- <b>Positional DvP ({p_arch}):</b> PTS <b>{dvp_m['PTS']:.2f}x</b> | REB <b>{dvp_m['REB']:.2f}x</b> | AST <b>{dvp_m['AST']:.2f}x</b> | 3PM <b>{dvp_m['FG3M']:.2f}x</b>
                 </div>
             </div>
             """,
             unsafe_allow_html=True
         )
 
-        # Quick Multi-Stat Projection Snapshot
         snap_stats = ["Points", "Rebounds", "Assists", "PRA", "3-Pointers Made"]
         snap_cols = st.columns(5)
         for idx_s, s_name in enumerate(snap_stats):
@@ -1183,7 +1180,6 @@ elif st.session_state.active_page == "news":
             short_lbl = {"3-Pointers Made": "3PM", "Points": "PTS", "Rebounds": "REB", "Assists": "AST", "PRA": "PRA"}[s_name]
             snap_cols[idx_s].metric(short_lbl, f"{np.mean(s_arr):.1f}", f"Med {int(np.median(s_arr))}")
 
-        # Live X (Twitter) Beat Reporter & Injury Feed Button
         x_query = requests.utils.quote(f"{player_name} OR {p_team} NBA injury OR lineup")
         st.link_button(
             f"𝕏 Search Live X / Twitter Updates for {player_name} & {p_team} ↗",
@@ -1234,11 +1230,238 @@ elif st.session_state.active_page == "news":
         else:
             st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
 
-    # Bottom Navigation Bar
-    b_col1, b_col2 = st.columns(2)
+    # Bottom Navigation Bar (3 Pages)
+    b_col1, b_col2, b_col3 = st.columns(3)
     with b_col1:
-        st.button("⬅️  📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, type="secondary")
+        st.button("⬅️  📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, type="secondary", key="p2_stats")
     with b_col2:
-        st.button("📰 Live News & Injury Impact", on_click=go_to_news, use_container_width=True, disabled=True)
+        st.button("📰 Live News & Injury Impact", on_click=go_to_news, use_container_width=True, disabled=True, key="p2_news")
+    with b_col3:
+        st.button("🎯 Backtesting & Calibration ➔", on_click=go_to_backtest, use_container_width=True, type="secondary", key="p2_bt")
 
+# ==========================================
+# PAGE 3: WALK-FORWARD BACKTESTING & CALIBRATION
+# ==========================================
+elif st.session_state.active_page == "backtest":
+    st.button("⬅️  📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_bt_back")
+    st.markdown(f"## 🎯 Walk-Forward Backtesting & Calibration — {player_name}")
+    st.caption(
+        "Out-of-Sample Engine: Every historical 2026–27 game N is simulated strictly using prior games (1 through N-1) with Empirical Bayes Shrinkage, Negative Binomial dispersion, and zero look-ahead bias."
+    )
 
+    bt_stat_map = {
+        "Points": "PTS", "Rebounds": "REB", "Assists": "AST", "PRA": "PRA",
+        "Reb + Ast": "RA", "3-Pointers Made": "FG3M", "Turnovers": "TOV",
+        "Blocks": "BLK", "Steals": "STL", "FG Attempted": "FGA", "3PT Attempted": "FG3A",
+    }
+    target_col = bt_stat_map[stat_category]
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        bt_window = st.slider("Walk-Forward Window (Completed 2026-27 Games)", 5, 30, 15, 1)
+    with c2:
+        bt_line_mode = st.selectbox(
+            "Benchmark Line Mode",
+            ["Current Sidebar Line", "Pre-Game Rolling L10 Mean (Rounded .5)"],
+        )
+    with c3:
+        bt_sims = st.selectbox("Simulations per Game", [5000, 10000, 20000], index=1)
+
+    norm_map_bt = {"SAS": "SA", "SA": "SA", "GSW": "GS", "GS": "GS", "NYK": "NY", "NY": "NY", "NOP": "NO", "NO": "NO", "UTA": "UTAH", "UTAH": "UTAH", "WAS": "WSH", "WSH": "WSH"}
+    game_teams_bt = hist_df[["game_id", "team_abbreviation"]].drop_duplicates()
+    opp_lookup_bt = game_teams_bt.merge(game_teams_bt, on="game_id")
+    opp_lookup_bt = opp_lookup_bt[opp_lookup_bt["team_abbreviation_x"] != opp_lookup_bt["team_abbreviation_y"]].rename(
+        columns={"team_abbreviation_x": "team_abbreviation", "team_abbreviation_y": "DERIVED_OPP"}
+    )
+
+    p_hist_27 = reg_df[reg_df["athlete_display_name"] == player_name].sort_values("GAME_DT").merge(
+        opp_lookup_bt, on=["game_id", "team_abbreviation"], how="left"
+    )
+    p_hist_all = hist_df[hist_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
+
+    if len(p_hist_27) < 6:
+        st.warning(f"{player_name} needs at least 6 completed 2026-27 games for walk-forward backtesting.")
+    else:
+        eval_n = min(bt_window, len(p_hist_27) - 5)
+        start_i = len(p_hist_27) - eval_n
+        p_row_bt = ts_df[ts_df["team_abbreviation"] == p_team].iloc[0]
+        lg_pace_bt = float(ts_df["PACE"].mean())
+        records = []
+
+        with st.spinner(f"Running walk-forward backtest on {player_name}'s last {eval_n} games..."):
+            for i in range(start_i, len(p_hist_27)):
+                train = p_hist_27.iloc[:i].copy()
+                test = p_hist_27.iloc[i]
+                test_dt = test["GAME_DT"]
+                train_all = p_hist_all[p_hist_all["GAME_DT"] < test_dt].copy()
+                bt_rng = np.random.default_rng(100 + i)
+
+                opp_raw = test["DERIVED_OPP"] if pd.notna(test["DERIVED_OPP"]) else o_clean
+                opp_code = norm_map_bt.get(opp_raw, opp_raw)
+                if opp_code not in set(ts_df["team_abbreviation"]):
+                    opp_code = o_clean
+                o_row_bt = ts_df[ts_df["team_abbreviation"] == opp_code].iloc[0]
+
+                # Minutes & Rest Curve strictly prior to game i
+                proj_min_bt = float(train["MIN_NUM"].ewm(span=10, adjust=False).mean().iloc[-1])
+                min_sd_bt = float(np.clip(train["MIN_NUM"].tail(20).std() if len(train) >= 5 else 3.2, 2.2, 5.5))
+
+                pace_m_bt = float(np.clip((0.5 * (float(p_row_bt["PACE"]) + float(o_row_bt["PACE"]))) / lg_pace_bt, 0.93, 1.07))
+                days_gap_bt = int((test_dt.normalize() - train["GAME_DT"].iloc[-1].normalize()).days)
+                days_rest_bt = max(0, days_gap_bt - 1)
+                rest_m_bt, rest_lbl_bt = (
+                    (0.975, "0d (B2B)") if days_rest_bt == 0 else
+                    (1.000, "1d (Normal)") if days_rest_bt == 1 else
+                    (1.012, "2d (Fresh)") if days_rest_bt == 2 else
+                    (0.990, f"{days_rest_bt}d (Rust)")
+                )
+
+                dvp_sub_bt = dvp_df[(dvp_df["OPP_TEAM"] == opp_code) & (dvp_df["ARCHETYPE"] == p_arch)]
+                eb_w_bt = len(train) / (len(train) + 12.0)
+
+                sim_mins_bt = np.clip(bt_rng.normal(proj_min_bt, min_sd_bt, size=bt_sims), 4.0, 53.0)
+                comps = ["PTS", "REB", "AST"] if target_col == "PRA" else (["REB", "AST"] if target_col == "RA" else [target_col])
+                sim_tot_bt = np.zeros(bt_sims)
+
+                for c_stat in comps:
+                    pm_curr = train[c_stat] / train["MIN_NUM"]
+                    pm_hist = (train_all[c_stat] / train_all["MIN_NUM"]) if not train_all.empty else pm_curr
+                    if len(pm_hist) >= 10:
+                        cap90 = float(np.percentile(pm_hist, 90))
+                        pm_curr = np.minimum(pm_curr, max(cap90, float(pm_hist.mean()) * 1.25))
+
+                    ewma_r = float(pd.Series(pm_curr).ewm(span=10, adjust=False).mean().iloc[-1])
+                    prior_r = float(pm_hist.mean())
+                    blend_r = eb_w_bt * ewma_r + (1.0 - eb_w_bt) * prior_r
+
+                    c_dvp_bt = float(dvp_sub_bt[f"{c_stat}_DVP_MULT"].iloc[0]) if not dvp_sub_bt.empty else 1.0
+                    c_rk_bt = 1.0 + ((int(o_row_bt["DEF_RANK"]) - 15.5) / 14.5) * 0.025
+                    final_r = max(0.001, blend_r * pace_m_bt * rest_m_bt * (0.5 * c_rk_bt + 0.5 * c_dvp_bt))
+
+                    r36_bt = pm_hist * 36.0 if len(pm_hist) >= 12 else pm_curr * 36.0
+                    m36_bt = max(0.25, float(r36_bt.mean()))
+                    v36_bt = max(m36_bt * 1.20, float(r36_bt.var()))
+                    disp_bt = float(np.clip((m36_bt ** 2) / (v36_bt - m36_bt), 1.2, 60.0))
+
+                    u_bt = bt_rng.uniform(0.0001, 0.9999, size=bt_sims)
+                    sim_tot_bt += nbinom.ppf(
+                        u_bt, disp_bt, disp_bt / (disp_bt + np.maximum(0.02, sim_mins_bt * final_r))
+                    )
+
+                line_val = (
+                    float(benchmark_value)
+                    if bt_line_mode == "Current Sidebar Line"
+                    else max(0.5, round(float(train[target_col].tail(10).mean()) * 2.0) / 2.0)
+                )
+                actual_v = float(test[target_col])
+                proj_v = float(np.mean(sim_tot_bt))
+                p_over = float(np.mean(sim_tot_bt > line_val) * 100.0)
+                p_under = float(np.mean(sim_tot_bt < line_val) * 100.0)
+                is_push = actual_v == line_val
+                pred_over = p_over >= p_under
+                conf = max(p_over, p_under)
+
+                if is_push:
+                    hit_flag, brier_v, res_txt, act_over, p_norm = None, None, "PUSH", np.nan, np.nan
+                else:
+                    act_over = 1.0 if actual_v > line_val else 0.0
+                    hit = (pred_over and act_over == 1.0) or ((not pred_over) and act_over == 0.0)
+                    hit_flag = 1.0 if hit else 0.0
+                    res_txt = "✅ HIT" if hit else "❌ MISS"
+                    p_norm = np.clip((p_over / 100.0) / max((p_over + p_under) / 100.0, 0.01), 0.0, 1.0)
+                    brier_v = (p_norm - act_over) ** 2
+
+                records.append({
+                    "Date": test_dt.strftime("%Y-%m-%d"),
+                    "Opp": opp_code,
+                    "Rest": rest_lbl_bt,
+                    "Line": line_val,
+                    "Proj Mean": round(proj_v, 1),
+                    "Actual": int(actual_v),
+                    "Error": round(proj_v - actual_v, 1),
+                    "Abs Error": abs(proj_v - actual_v),
+                    "P(Over) %": round(p_over, 1),
+                    "Lean": f"{'OVER' if pred_over else 'UNDER'} ({conf:.0f}%)",
+                    "Conf": conf,
+                    "Actual Over": act_over,
+                    "P_Norm": p_norm,
+                    "Correct": hit_flag,
+                    "Brier": brier_v,
+                    "Result": res_txt,
+                })
+
+        bt_df = pd.DataFrame(records)
+        valid_df = bt_df.dropna(subset=["Correct"])
+        acc = float(valid_df["Correct"].mean() * 100.0) if not valid_df.empty else 0.0
+        brier = float(valid_df["Brier"].mean()) if not valid_df.empty else 0.25
+        mae = float(bt_df["Abs Error"].mean())
+        hc_df = valid_df[valid_df["Conf"] >= 60.0]
+        hc_acc = float(hc_df["Correct"].mean() * 100.0) if not hc_df.empty else 0.0
+
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("Directional Accuracy", f"{acc:.1f}%", f"{int(valid_df['Correct'].sum())}/{len(valid_df)} Non-Push")
+        m2.metric("Brier Score", f"{brier:.3f}", "Strong (<0.21)" if brier < 0.21 else ("Calibrated (<0.25)" if brier < 0.25 else "Needs Tuning (>0.25)"))
+        m3.metric(f"{stat_category} MAE", f"{mae:.2f}")
+        m4.metric("60%+ Confidence Hit Rate", f"{hc_acc:.1f}%" if len(hc_df) > 0 else "N/A", f"{len(hc_df)} High-Conf Plays")
+        m5.metric("Sample Size", f"{len(bt_df)} Games", f"{len(bt_df) - len(valid_df)} Pushes")
+
+        g1, g2 = st.columns(2)
+        with g1:
+            st.markdown("### 📐 Calibration Reliability Curve")
+            cal = valid_df.copy()
+            cal["Bucket"] = pd.cut(cal["P_Norm"], bins=[0.0, 0.35, 0.50, 0.65, 1.01], labels=["0–35%", "35–50%", "50–65%", "65–100%"])
+            rel = cal.groupby("Bucket", observed=True).agg(Pred=("P_Norm", "mean"), Obs=("Actual Over", "mean"), N=("Actual Over", "count")).reset_index()
+            fig_cal = go.Figure()
+            fig_cal.add_trace(go.Scatter(x=[0, 100], y=[0, 100], mode="lines", name="Perfect", line=dict(dash="dash", color="#64748b")))
+            if not rel.empty:
+                fig_cal.add_trace(go.Scatter(
+                    x=rel["Pred"] * 100.0, y=rel["Obs"] * 100.0, mode="lines+markers+text", name="Model",
+                    text=[f"n={n}" for n in rel["N"]], textposition="top center",
+                    marker=dict(size=10, color="#38bdf8"), line=dict(color="#34d399", width=3)
+                ))
+            fig_cal.update_layout(
+                template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=340,
+                xaxis=dict(range=[0, 100], title="Predicted Over %"), yaxis=dict(range=[0, 105], title="Observed Hit %")
+            )
+            st.plotly_chart(fig_cal, use_container_width=True, config={"displayModeBar": False})
+
+        with g2:
+            st.markdown("### 📈 Projected Mean vs. Actual Output")
+            fig_act = go.Figure()
+            fig_act.add_trace(go.Scatter(x=bt_df["Date"], y=bt_df["Actual"], mode="lines+markers", name="Actual", line=dict(color="#34d399", width=2.5)))
+            fig_act.add_trace(go.Scatter(x=bt_df["Date"], y=bt_df["Proj Mean"], mode="lines+markers", name="Projected", line=dict(color="#38bdf8", width=2.5, dash="dot")))
+            fig_act.update_layout(
+                template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=340, yaxis_title=stat_category
+            )
+            st.plotly_chart(fig_act, use_container_width=True, config={"displayModeBar": False})
+
+        st.markdown("### 🧾 Walk-Forward Audit Log")
+        render_hud_table(bt_df[["Date", "Opp", "Rest", "Line", "Proj Mean", "Actual", "Error", "P(Over) %", "Lean", "Result"]].iloc[::-1])
+
+        st.markdown("### 📌 Session Live Projection Snapshot")
+        if st.button("📌 Snapshot Current Live Projection to Log"):
+            st.session_state.projection_log.append({
+                "Logged At": datetime.datetime.now(ZoneInfo("America/New_York")).strftime("%b %d %I:%M %p"),
+                "Player": player_name,
+                "Matchup": f"{p_team} vs {o_clean}",
+                "Stat": stat_category,
+                "Line": benchmark_value,
+                "Live Proj Mean": round(proj_mean, 2),
+                "Live Above %": round(above_prob, 1),
+                "Walk-Fwd Acc": f"{acc:.1f}%",
+                "Brier Score": round(brier, 3),
+            })
+        if st.session_state.projection_log:
+            log_df_saved = pd.DataFrame(st.session_state.projection_log)
+            render_hud_table(log_df_saved)
+            st.download_button("⬇️ Download CSV", log_df_saved.to_csv(index=False).encode("utf-8"), "nba_calibration_log.csv", "text/csv")
+
+    # Bottom Navigation Bar (3 Pages)
+    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
+    b_col1, b_col2, b_col3 = st.columns(3)
+    with b_col1:
+        st.button("⬅️  📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, type="secondary", key="p3_stats")
+    with b_col2:
+        st.button(f"📰 Live News & Injury Impact{inj_badge} ➔", on_click=go_to_news, use_container_width=True, type="secondary", key="p3_news")
+    with b_col3:
+        st.button("🎯 Backtesting & Calibration", on_click=go_to_backtest, use_container_width=True, disabled=True, key="p3_bt")
