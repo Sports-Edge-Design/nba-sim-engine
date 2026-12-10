@@ -1536,7 +1536,7 @@ elif st.session_state.active_page == "backtest":
         st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
 
 elif st.session_state.active_page == "fantasy":
-    st.button("⬅️  📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
+    st.button("⬅️ 📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
     st.markdown(
         """
         <div class='hud-panel' style='padding: 20px; border-left: 4px solid #f59e0b; margin-bottom: 18px;'>
@@ -1544,13 +1544,15 @@ elif st.session_state.active_page == "fantasy":
                 🏆 FANTASY BASKETBALL PROJECTIONS & CONSENSUS SEARCH
             </div>
             <div style='color:#94a3b8; font-size:13px; margin-top:4px;'>
-                Search any active NBA player to compare live ESPN Fantasy projections, market consensus, and your Monte Carlo Engine outputs.
+                Search any active NBA player to compare live ESPN Fantasy projections, DFS prop lines, and your local dataset baselines.
             </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
+
     espn_proj_map = get_espn_fantasy_projections(season_year=2027)
+    dfs_props_map = get_live_dfs_prop_lines()
     name_col = "athlete_display_name" if "athlete_display_name" in reg_df.columns else "PLAYER_NAME"
     local_names = set(reg_df[name_col].dropna().unique()) if not reg_df.empty and name_col in reg_df.columns else set()
     all_searchable_players = sorted(list(local_names.union({v["Player"] for v in espn_proj_map.values()})))
@@ -1569,18 +1571,22 @@ elif st.session_state.active_page == "fantasy":
             )
         with search_col2:
             st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
-            if st.button("🔄 Refresh ESPN Fantasy Feed", use_container_width=True):
+            if st.button("🔄 Refresh Live Feeds", use_container_width=True):
                 get_espn_fantasy_projections.clear()
+                get_live_dfs_prop_lines.clear()
                 st.rerun()
 
         p_key = selected_fantasy_player.strip().lower()
         espn_data = espn_proj_map.get(p_key)
+        player_props = dfs_props_map.get(p_key, {})
 
-        # Pull local dataset baseline safely regardless of column casing
-        date_col = "game_date" if "game_date" in reg_df.columns else ("GAME_DATE" if "GAME_DATE" in reg_df.columns else None)
-        p_reg = reg_df[reg_df[name_col].str.lower() == p_key].copy() if not reg_df.empty and name_col in reg_df.columns else pd.DataFrame()
-        if not p_reg.empty and date_col:
-            p_reg = p_reg.sort_values(date_col)
+        r_name_col = "athlete_display_name" if "athlete_display_name" in reg_df.columns else "PLAYER_NAME"
+        r_date_col = "game_date" if "game_date" in reg_df.columns else "GAME_DATE"
+        p_reg = (
+            reg_df[reg_df[r_name_col].str.lower() == p_key].sort_values(r_date_col)
+            if not reg_df.empty and r_name_col in reg_df.columns
+            else pd.DataFrame()
+        )
 
         if espn_data:
             st.markdown(f"### 📡 Live ESPN Fantasy Consensus — **{espn_data['Player']}**")
@@ -1599,34 +1605,41 @@ elif st.session_state.active_page == "fantasy":
             st.info(f"Live ESPN Fantasy projection split is currently unavailable for **{selected_fantasy_player}** (outside top 600 rostered or off-season feed). Showing your local model & historical baseline below.")
 
         if not p_reg.empty:
-            cols_lower = {c.lower(): c for c in p_reg.columns}
-            pts_c = cols_lower.get("points") or cols_lower.get("pts")
-            reb_c = cols_lower.get("rebounds") or cols_lower.get("reb")
-            ast_c = cols_lower.get("assists") or cols_lower.get("ast")
+            pts_c = "points" if "points" in p_reg.columns else "PTS"
+            reb_c = "rebounds" if "rebounds" in p_reg.columns else "REB"
+            ast_c = "assists" if "assists" in p_reg.columns else "AST"
+            recent_10 = p_reg.tail(10)
 
-            if pts_c and reb_c and ast_c:
-                recent_10 = p_reg.tail(10)
-                season_avg_pts = round(p_reg[pts_c].mean(), 1)
-                season_avg_reb = round(p_reg[reb_c].mean(), 1)
-                season_avg_ast = round(p_reg[ast_c].mean(), 1)
-                season_avg_pra = round((p_reg[pts_c] + p_reg[reb_c] + p_reg[ast_c]).mean(), 1)
-                l10_pts = round(recent_10[pts_c].mean(), 1)
-                l10_reb = round(recent_10[reb_c].mean(), 1)
-                l10_ast = round(recent_10[ast_c].mean(), 1)
-                l10_pra = round((recent_10[pts_c] + recent_10[reb_c] + recent_10[ast_c]).mean(), 1)
+            season_avg_pts = round(p_reg[pts_c].mean(), 1)
+            season_avg_reb = round(p_reg[reb_c].mean(), 1)
+            season_avg_ast = round(p_reg[ast_c].mean(), 1)
+            season_avg_pra = round((p_reg[pts_c] + p_reg[reb_c] + p_reg[ast_c]).mean(), 1)
 
-                st.markdown("### 📊 Local Dataset Baseline vs. ESPN Consensus")
-                comp_rows = [
-                    {"Source": "Current Season Avg", "PTS": season_avg_pts, "REB": season_avg_reb, "AST": season_avg_ast, "PRA": season_avg_pra},
-                    {"Source": "Last 10 Games Avg", "PTS": l10_pts, "REB": l10_reb, "AST": l10_ast, "PRA": l10_pra},
-                ]
-                if espn_data:
-                    comp_rows.append(
-                        {"Source": "ESPN Fantasy Consensus", "PTS": espn_data["PTS"], "REB": espn_data["REB"], "AST": espn_data["AST"], "PRA": espn_data["PRA"]}
-                    )
+            l10_pts = round(recent_10[pts_c].mean(), 1)
+            l10_reb = round(recent_10[reb_c].mean(), 1)
+            l10_ast = round(recent_10[ast_c].mean(), 1)
+            l10_pra = round((recent_10[pts_c] + recent_10[reb_c] + recent_10[ast_c]).mean(), 1)
 
+            st.markdown("### 📊 Local Dataset Baseline vs. ESPN Consensus & DFS Prop Lines")
+            comp_rows = [
+                {"Source": "Current Season Avg", "PTS": season_avg_pts, "REB": season_avg_reb, "AST": season_avg_ast, "PRA": season_avg_pra},
+                {"Source": "Last 10 Games Avg", "PTS": l10_pts, "REB": l10_reb, "AST": l10_ast, "PRA": l10_pra},
+            ]
+            if espn_data:
+                comp_rows.append(
+                    {"Source": "ESPN Fantasy Consensus", "PTS": espn_data["PTS"], "REB": espn_data["REB"], "AST": espn_data["AST"], "PRA": espn_data["PRA"]}
+                )
+            if player_props:
+                comp_rows.append(
+                    {
+                        "Source": "Live DFS Prop Line",
+                        "PTS": player_props.get("PTS", "-"),
+                        "REB": player_props.get("REB", "-"),
+                        "AST": player_props.get("AST", "-"),
+                        "PRA": player_props.get("PRA", "-"),
+                    }
+                )
             render_hud_table(pd.DataFrame(comp_rows))
-
     # Bottom Navigation Bar (4 Pages)
     inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
     b_col1, b_col2, b_col3, b_col4 = st.columns(4)
