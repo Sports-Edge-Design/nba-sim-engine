@@ -233,11 +233,18 @@ def load_nba_data():
         
     hist["PRA"] = hist["PTS"] + hist["REB"] + hist["AST"]
     hist["RA"] = hist["REB"] + hist["AST"]
+    hist["FPTS"] = (
+        hist["PTS"] * 1.0
+        + hist["REB"] * 1.2
+        + hist["AST"] * 1.5
+        + hist["BLK"] * 3.0
+        + hist["STL"] * 3.0
+        - hist["TOV"] * 1.0
+    )
     hist["FG2A"] = np.maximum(hist["FGA"] - hist["FG3A"], 0)
     hist["MIN_NUM"] = pd.to_numeric(hist["minutes"], errors="coerce")
     hist["GAME_DT"] = pd.to_datetime(hist["game_date"])
     hist = hist.sort_values(["athlete_display_name", "GAME_DT"]).reset_index(drop=True)
-
     team_game_totals = hist.groupby(["game_id", "team_abbreviation"], as_index=False).agg(
         TM_MIN=("MIN_NUM", "sum"),
         TM_FGA=("FGA", "sum"),
@@ -757,7 +764,7 @@ player_name = st.sidebar.selectbox("Select Player", player_list, index=default_i
 stat_options = [
     "Points", "Rebounds", "Assists", "PRA", "Reb + Ast",
     "3-Pointers Made", "Turnovers", "Blocks", "Steals",
-    "FG Attempted", "3PT Attempted"
+    "FG Attempted", "3PT Attempted", "Fantasy Score",
 ]
 stat_category = st.sidebar.selectbox("Stat Category", stat_options, index=3)
 benchmark_value = st.sidebar.number_input("Benchmark Line", min_value=0.5, max_value=80.0, value=27.5, step=0.5)
@@ -1055,7 +1062,14 @@ all_sims = {
     "Steals": sim_stats["STL"],
     "FG Attempted": sim_stats["FGA"],
     "3PT Attempted": sim_stats["FG3A"],
-}
+    "Fantasy Score": (
+        sim_stats["PTS"] * 1.0
+        + sim_stats["REB"] * 1.2
+        + sim_stats["AST"] * 1.5
+        + sim_stats["BLK"] * 3.0
+        + sim_stats["STL"] * 3.0
+        - sim_stats["TOV"] * 1.0
+    ),
 p_sims = all_sims[stat_category]
 proj_mean = float(np.mean(p_sims))
 proj_med = int(np.median(p_sims))
@@ -1134,7 +1148,7 @@ if st.session_state.active_page == "stats":
         ("Points", "PTS"), ("Rebounds", "REB"), ("Assists", "AST"),
         ("PRA", "PRA"), ("Reb + Ast", "RA"), ("3-Pointers Made", "FG3M"),
         ("Turnovers", "TOV"), ("Blocks", "BLK"), ("Steals", "STL"),
-        ("FG Attempted", "FGA"), ("3PT Attempted", "FG3A")
+        ("FG Attempted", "FGA"), ("3PT Attempted", "FG3A"), ("Fantasy Score", "FPTS"),
     ]
 
     with col_left:
