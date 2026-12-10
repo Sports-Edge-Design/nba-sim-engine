@@ -816,7 +816,7 @@ benchmark_value = st.sidebar.number_input(
     step=0.5,
     key=f"bench_{player_name}_{stat_category}"
 )
-
+chart_window = st.sidebar.selectbox("Game Log Window (L5-Season)", ["L5", "L10", "L20", "2026-27 Season", "H2H vs Opp"], index=1)
 p_team = reg_df[reg_df["athlete_display_name"] == player_name]["team_abbreviation"].iloc[-1]
 teammates = sorted(reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] != player_name)]["athlete_display_name"].unique())
 
