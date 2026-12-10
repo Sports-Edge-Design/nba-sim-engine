@@ -56,13 +56,14 @@ st.markdown(
         font-weight: 700 !important;
     }
 
-    /* Glassmorphic Neon KPI Metric Cards */
+    /* Unified Glassmorphic Neon Cards (Metrics, Charts & DataFrames) */
     div[data-testid="stMetric"] {
-        background: linear-gradient(145deg, rgba(15, 23, 42, 0.85), rgba(9, 13, 26, 0.92)) !important;
-        border: 1px solid rgba(56, 189, 248, 0.28) !important;
-        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45), inset 0 0 12px rgba(56, 189, 248, 0.05) !important;
+        background: linear-gradient(145deg, rgba(15, 23, 42, 0.88), rgba(9, 13, 26, 0.94)) !important;
+        border: 1px solid rgba(56, 189, 248, 0.30) !important;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45), inset 0 0 14px rgba(56, 189, 248, 0.06) !important;
         border-radius: 12px !important;
         padding: 12px 14px !important;
+        min-height: 98px !important;
         backdrop-filter: blur(8px) !important;
         transition: border-color 0.2s ease, transform 0.2s ease !important;
     }
@@ -74,46 +75,69 @@ st.markdown(
 
     div[data-testid="stMetricLabel"] {
         color: #94a3b8 !important;
-        font-size: 0.78rem !important;
+        font-size: 0.76rem !important;
         text-transform: uppercase !important;
         letter-spacing: 0.06em !important;
     }
 
     div[data-testid="stMetricValue"] {
         font-family: 'Orbitron', sans-serif !important;
-        font-size: 1.45rem !important;
+        font-size: 1.42rem !important;
         color: #f8fafc !important;
         text-shadow: 0 0 12px rgba(56, 189, 248, 0.35) !important;
+    }
+
+    /* Matching Rounded Neon Glass Panel for All Plotly Graphs */
+    div[data-testid="stPlotlyChart"] {
+        background: linear-gradient(145deg, rgba(15, 23, 42, 0.88), rgba(9, 13, 26, 0.94)) !important;
+        border: 1px solid rgba(56, 189, 248, 0.30) !important;
+        box-shadow: 0 4px 22px rgba(0, 0, 0, 0.5), inset 0 0 16px rgba(56, 189, 248, 0.06) !important;
+        border-radius: 12px !important;
+        padding: 8px 10px 4px 10px !important;
+        overflow: hidden !important;
+        backdrop-filter: blur(8px) !important;
+        transition: border-color 0.2s ease !important;
+    }
+
+    div[data-testid="stPlotlyChart"]:hover {
+        border-color: rgba(56, 189, 248, 0.60) !important;
+    }
+
+    /* Matching Rounded Neon Glass Panel for DataFrames */
+    div[data-testid="stDataFrame"] {
+        background: linear-gradient(145deg, rgba(15, 23, 42, 0.88), rgba(9, 13, 26, 0.94)) !important;
+        border: 1px solid rgba(56, 189, 248, 0.30) !important;
+        box-shadow: 0 4px 22px rgba(0, 0, 0, 0.5), inset 0 0 16px rgba(56, 189, 248, 0.06) !important;
+        border-radius: 12px !important;
+        overflow: hidden !important;
+        transition: border-color 0.2s ease !important;
+    }
+
+    div[data-testid="stDataFrame"]:hover {
+        border-color: rgba(56, 189, 248, 0.60) !important;
     }
 
     /* Sidebar Futuristic Panel */
     section[data-testid="stSidebar"] {
         background-color: #080c18 !important;
-        border-right: 1px solid rgba(56, 189, 248, 0.2) !important;
+        border-right: 1px solid rgba(56, 189, 248, 0.22) !important;
     }
 
     /* Sleek Glass Alerts / Banners */
     div[data-testid="stAlert"] {
-        background: rgba(15, 23, 42, 0.8) !important;
+        background: linear-gradient(145deg, rgba(15, 23, 42, 0.85), rgba(9, 13, 26, 0.92)) !important;
         border: 1px solid rgba(56, 189, 248, 0.35) !important;
-        border-radius: 10px !important;
-        backdrop-filter: blur(6px) !important;
-    }
-
-    /* Futuristic DataFrames */
-    div[data-testid="stDataFrame"] {
-        border: 1px solid rgba(56, 189, 248, 0.22) !important;
-        border-radius: 10px !important;
-        overflow: hidden !important;
+        border-radius: 12px !important;
         box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4) !important;
+        backdrop-filter: blur(6px) !important;
     }
 
     /* Futuristic Navigation Buttons */
     div.stButton > button {
-        background: linear-gradient(135deg, rgba(15, 23, 42, 0.9), rgba(30, 41, 59, 0.85)) !important;
+        background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(22, 33, 56, 0.88)) !important;
         border: 1px solid rgba(56, 189, 248, 0.35) !important;
         color: #e2e8f0 !important;
-        border-radius: 10px !important;
+        border-radius: 12px !important;
         font-weight: 600 !important;
         letter-spacing: 0.03em !important;
         box-shadow: 0 0 14px rgba(56, 189, 248, 0.12) !important;
@@ -770,23 +794,23 @@ if st.session_state.active_page == "stats":
         )
         fig_sim.update_layout(
             template="plotly_dark",
-            paper_bgcolor="rgba(10, 15, 30, 0.85)",
-            plot_bgcolor="rgba(10, 15, 30, 0.85)",
-            height=415,
-            margin=dict(l=20, r=20, t=35, b=30),
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            height=410,
+            margin=dict(l=16, r=16, t=32, b=28),
             xaxis_title=stat_category,
             yaxis_title="Probability (%)",
             hovermode="closest",
             dragmode=False,
             hoverlabel=dict(bgcolor="#0f172a", bordercolor="#38bdf8", font=dict(color="#f8fafc", size=11)),
             showlegend=False,
-            xaxis=dict(gridcolor="rgba(56, 189, 248, 0.08)"),
-            yaxis=dict(gridcolor="rgba(56, 189, 248, 0.08)")
+            xaxis=dict(gridcolor="rgba(56, 189, 248, 0.08)", tickfont=dict(color="#94a3b8", size=10)),
+            yaxis=dict(gridcolor="rgba(56, 189, 248, 0.08)", tickfont=dict(color="#94a3b8", size=10))
         )
         st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
 
     # ==========================================
-    # HISTORICAL PROP LOG (5 TOP METRICS + NORMAL CANDLE CHART, NO EXTRA 4 STATLINES)
+    # HISTORICAL PROP LOG (5 TOP METRICS + NORMAL CANDLE CHART IN MATCHING HUD PANEL)
     # ==========================================
     stat_col_map = dict(table_specs)
     target_col = stat_col_map[stat_category]
@@ -875,18 +899,18 @@ if st.session_state.active_page == "stats":
             annotation_text=f"<b>Line: {benchmark_value}</b>",
             annotation_position="top right",
             annotation_font=dict(color="#f8fafc", size=10),
-            annotation_bgcolor="rgba(15, 23, 42, 0.9)",
+            annotation_bgcolor="rgba(15, 23, 42, 0.92)",
             annotation_bordercolor="#38bdf8",
             annotation_borderpad=3
         )
 
         fig_bar.update_layout(
             template="plotly_dark",
-            paper_bgcolor="rgba(10, 15, 30, 0.85)",
-            plot_bgcolor="rgba(10, 15, 30, 0.85)",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
             height=450,
             bargap=0.22,
-            margin=dict(l=24, r=24, t=28, b=48),
+            margin=dict(l=20, r=20, t=26, b=46),
             hovermode="closest",
             dragmode=False,
             hoverlabel=dict(
@@ -910,7 +934,7 @@ if st.session_state.active_page == "stats":
             )
         )
 
-        # Centered compact box matching normal graph proportions
+        # Centered compact HUD panel matching the metric card theme
         _, chart_col, _ = st.columns([0.18, 0.64, 0.18])
         with chart_col:
             st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
@@ -969,7 +993,7 @@ elif st.session_state.active_page == "news":
         # Player Outcome & Simulation Summary Card
         st.markdown(
             f"""
-            <div style="background:linear-gradient(145deg, rgba(15, 23, 42, 0.9), rgba(9, 13, 26, 0.95)); border:1px solid rgba(56, 189, 248, 0.35); box-shadow:0 4px 20px rgba(0,0,0,0.45); border-radius:12px; padding:16px; margin-bottom:14px;">
+            <div style="background:linear-gradient(145deg, rgba(15, 23, 42, 0.9), rgba(9, 13, 26, 0.95)); border:1px solid rgba(56, 189, 248, 0.35); box-shadow:0 4px 20px rgba(0,0,0,0.45), inset 0 0 14px rgba(56,189,248,0.06); border-radius:12px; padding:16px; margin-bottom:14px;">
                 <div style="font-size:15px; font-weight:700; color:#f8fafc; margin-bottom:8px;">
                     🎲 {stat_category} Projection vs {benchmark_value}: 
                     <span style="color:#34d399;">{proj_mean:.2f} Mean</span> (Med: {proj_med})
