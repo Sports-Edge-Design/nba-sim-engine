@@ -184,15 +184,15 @@ def generate_research_projections(sim_results_df, dfs_props_map, min_prob=0.52):
 
     tracked_stats = ["PTS", "REB", "AST", "PRA", "3PM"]
 
-    for _, row in sim_results_df.iterrows():
+   for _, row in sim_results_df.iterrows():
         player_name = str(row.get("PLAYER", "")).strip()
         p_key = player_name.lower()
-        if p_key not in dfs_props_map:     
- 
+        if p_key not in dfs_props_map:
             continue
-proj_mins = float(row.get("PROJ_MIN", 0.0))
-if 0.0 < proj_mins < 18.0:
-    continue
+
+     proj_mins = float(row.get("PROJ_MIN", 0.0))
+        if 0.0 < proj_mins < 18.0:
+            continue
 
         live_lines = dfs_props_map[p_key]
         for stat in tracked_stats:
@@ -201,7 +201,6 @@ if 0.0 < proj_mins < 18.0:
             proj_std = row.get(f"STD_{stat}", max(proj_mean * 0.25, 1.5)) if proj_mean is not None else None
             l15_over_rate = float(row.get(f"L15_{stat}_OVER_RATE", 0.50))
             opp_def_rank = row.get("OPP_DEF_RANK", 15)
-
             if line_val is None or proj_mean is None or line_val == "-":
                 continue
 
