@@ -1849,7 +1849,7 @@ elif st.session_state.active_page == "fantasy":
             </style>
             """)
             with st.container(key="page4_lines_grid"):
-            m1, m2, m3, m4, m5, m6 = st.columns(6)
+                m1, m2, m3, m4, m5, m6 = st.columns(6)
             m1.metric("PTS", player_props.get("PTS", "—"))
             m2.metric("PRA", player_props.get("PRA", "—"))
             m3.metric("REB", player_props.get("REB", "—"))
