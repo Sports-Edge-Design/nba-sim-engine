@@ -187,10 +187,10 @@ def generate_research_projections(sim_results_df, dfs_props_map, min_prob=0.52):
     for _, row in sim_results_df.iterrows():
         player_name = str(row.get("PLAYER", "")).strip()
         p_key = player_name.lower()
-        if p_key not in dfs_props_map:
+        if p_key not in dfs_props_map:     
+ 
             continue
-
-       proj_mins = float(row.get("PROJ_MIN", 0.0))
+proj_mins = float(row.get("PROJ_MIN", 0.0))
 if 0.0 < proj_mins < 18.0:
     continue
 
