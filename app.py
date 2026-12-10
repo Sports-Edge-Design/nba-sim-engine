@@ -2036,14 +2036,41 @@ elif st.session_state.active_page == "research":
         "PRA": "PRA",
         "3-Pointers Made": "3PM",
     }
-    player_row = {"PLAYER": player_name if "player_name" in locals() else ""}
-    if "all_sims" in locals():
+    slate_rows = []
+    selected_lower = player_name.lower().strip() if "player_name" in locals() else ""
+
+    # 1. Exact Monte Carlo simulation output for the currently selected sidebar player
+    if selected_lower and "all_sims" in locals():
+        sel_row = {"PLAYER": player_name}
         for full_lbl, code in stat_to_code.items():
             if full_lbl in all_sims:
                 sims = all_sims[full_lbl]
-                player_row[f"PROJ_{code}"] = round(float(np.mean(sims)), 2)
-                player_row[f"STD_{code}"] = round(float(np.std(sims)), 2)
-    sim_results_df = pd.DataFrame([player_row]) if player_row["PLAYER"] else pd.DataFrame()
+                sel_row[f"PROJ_{code}"] = round(float(np.mean(sims)), 2)
+                sel_row[f"STD_{code}"] = round(float(np.std(sims)), 2)
+        slate_rows.append(sel_row)
+
+    # 2. Fast empirical slate scan across all other players on today's prop board
+    if not reg_df.empty and "athlete_display_name" in reg_df.columns and dfs_props_map:
+        df_scan = reg_df.copy()
+        df_scan["_p_key"] = df_scan["athlete_display_name"].astype(str).str.lower().str.strip()
+        if all(c in df_scan.columns for c in ["PTS", "REB", "AST"]):
+            df_scan["PRA"] = df_scan["PTS"] + df_scan["REB"] + df_scan["AST"]
+
+        col_map = {"PTS": "PTS", "REB": "REB", "AST": "AST", "PRA": "PRA", "3PM": "FG3M"}
+        for p_key, p_df in df_scan[df_scan["_p_key"].isin(dfs_props_map.keys())].groupby("_p_key"):
+            if p_key == selected_lower:
+                continue
+            recent_df = p_df.tail(15)
+            row = {"PLAYER": str(p_df["athlete_display_name"].iloc[-1])}
+            for code, src_col in col_map.items():
+                if src_col in recent_df.columns:
+                    vals = pd.to_numeric(recent_df[src_col], errors="coerce").dropna()
+                    if not vals.empty:
+                        row[f"PROJ_{code}"] = round(float(vals.mean()), 2)
+                        row[f"STD_{code}"] = round(float(vals.std(ddof=0)), 2) if len(vals) > 1 else round(float(vals.mean() * 0.22), 2)
+            slate_rows.append(row)
+
+    sim_results_df = pd.DataFrame(slate_rows)
     render_page_5(sim_results_df, dfs_props_map)
 
 # Bottom Navigation Bar (5 Pages)
