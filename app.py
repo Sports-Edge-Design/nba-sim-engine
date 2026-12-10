@@ -1070,6 +1070,7 @@ all_sims = {
         + sim_stats["STL"] * 3.0
         - sim_stats["TOV"] * 1.0
     ),
+}
 p_sims = all_sims[stat_category]
 proj_mean = float(np.mean(p_sims))
 proj_med = int(np.median(p_sims))
