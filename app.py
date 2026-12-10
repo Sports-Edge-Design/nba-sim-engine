@@ -1578,10 +1578,21 @@ elif st.session_state.active_page == "backtest":
                 eb_w_bt = len(train) / (len(train) + 12.0)
 
                 sim_mins_bt = np.clip(bt_rng.normal(proj_min_bt, min_sd_bt, size=bt_sims), 4.0, 53.0)
-                comps = ["PTS", "REB", "AST"] if target_col == "PRA" else (["REB", "AST"] if target_col == "RA" else [target_col])
+                if target_col == "PRA":
+                    comps = [("PTS", 1.0), ("REB", 1.0), ("AST", 1.0)]
+                elif target_col == "RA":
+                    comps = [("REB", 1.0), ("AST", 1.0)]
+                elif target_col == "FPTS":
+                    comps = [
+                        ("PTS", 1.0), ("REB", 1.2), ("AST", 1.5),
+                        ("BLK", 3.0), ("STL", 3.0), ("TOV", -1.0),
+                    ]
+                else:
+                    comps = [(target_col, 1.0)]
+
                 sim_tot_bt = np.zeros(bt_sims)
 
-                for c_stat in comps:
+                 for c_stat, c_weight in comps:
                     pm_curr = train[c_stat] / train["MIN_NUM"]
                     pm_hist = (train_all[c_stat] / train_all["MIN_NUM"]) if not train_all.empty else pm_curr
                     if len(pm_hist) >= 10:
@@ -1604,9 +1615,9 @@ elif st.session_state.active_page == "backtest":
                     disp_bt = float(np.clip((m36_bt ** 2) / (v36_bt - m36_bt), 1.2, 60.0))
 
                     u_bt = bt_rng.uniform(0.0001, 0.9999, size=bt_sims)
-                    sim_tot_bt += nbinom.ppf(
+                    sim_tot_bt += c_weight * nbinom.ppf(
                         u_bt, disp_bt, disp_bt / (disp_bt + np.maximum(0.02, sim_mins_bt * final_r))
-                    )
+                     )
 
                 line_val = (
                     float(benchmark_value)
