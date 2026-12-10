@@ -562,22 +562,26 @@ def get_espn_fantasy_projections(season_year=2027):
     return proj_lookup
 @st.cache_data(ttl=900, show_spinner="Fetching live DFS prop lines...")
 def get_live_dfs_prop_lines():
-    """Fetches public NBA player prop lines with cloud-friendly fallbacks and status diagnostics."""
+    """Fetches and merges live NBA player prop lines across PrizePicks, Underdog, and Odds API."""
     props_map = {}
     diagnostics = []
     stat_map = {
-        # PrizePicks labels
+        # PrizePicks labels (standard + variant strings)
         "Points": "PTS",
         "Pts+Rebs+Asts": "PRA",
         "Rebounds": "REB",
         "Assists": "AST",
         "Rebs+Asts": "RA",
         "3-PT Made": "3PM",
+        "3-Pointers Made": "3PM",
         "Turnovers": "TOV",
         "Blocked Shots": "BLK",
+        "Blocks": "BLK",
         "Steals": "STL",
         "FG Attempted": "FGA",
+        "Field Goals Attempted": "FGA",
         "3-PT Attempted": "3PA",
+        "3-Pointers Attempted": "3PA",
         # Underdog Fantasy stat keys
         "points": "PTS",
         "pts_rebs_asts": "PRA",
@@ -604,7 +608,7 @@ def get_live_dfs_prop_lines():
         "player_three_pointers_attempted": "3PA",
     }
 
-    # 1. Try PrizePicks partner-api & api endpoints
+    # 1. PrizePicks full board (omit single_stat=true so Rebs+Asts and all markets load)
     pp_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         "Accept": "application/json, text/plain, */*",
@@ -615,7 +619,7 @@ def get_live_dfs_prop_lines():
     for pp_host in ["partner-api.prizepicks.com", "api.prizepicks.com"]:
         try:
             r = requests.get(
-                f"https://{pp_host}/projections?league_id=7&per_page=1000&single_stat=true",
+                f"https://{pp_host}/projections?league_id=7&per_page=1000",
                 headers=pp_headers,
                 timeout=8,
             )
@@ -638,11 +642,11 @@ def get_live_dfs_prop_lines():
                     if p_name and stat_type and line_score is not None:
                         props_map.setdefault(p_name, {})[stat_type] = float(line_score)
                 if props_map:
-                    return props_map, " | ".join(diagnostics)
+                    break
         except Exception as e:
             diagnostics.append(f"{pp_host}: {type(e).__name__}")
 
-    # 2. Try Underdog Fantasy public feed
+    # 2. Merge Underdog Fantasy lines to fill any missing stats (AST, 3PM, BLK, STL, FGA, 3PA)
     ud_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         "Accept": "application/json",
@@ -672,13 +676,11 @@ def get_live_dfs_prop_lines():
                 stat_type = stat_map.get(app_stat.get("stat"))
                 stat_val = line.get("stat_value")
                 if p_name and stat_type and stat_val is not None:
-                    props_map.setdefault(p_name, {})[stat_type] = float(stat_val)
-            if props_map:
-                return props_map, " | ".join(diagnostics)
+                    props_map.setdefault(p_name, {}).setdefault(stat_type, float(stat_val))
     except Exception as e:
         diagnostics.append(f"underdog: {type(e).__name__}")
 
-    # 3. Cloud-guaranteed fallback: The Odds API (free key in Streamlit Secrets as ODDS_API_KEY)
+    # 3. Merge The Odds API (if ODDS_API_KEY is set in st.secrets) to fill remaining sportsbook props
     odds_key = st.secrets.get("ODDS_API_KEY", "") if hasattr(st, "secrets") else ""
     if odds_key:
         try:
@@ -689,7 +691,7 @@ def get_live_dfs_prop_lines():
             diagnostics.append(f"odds-api events: HTTP {ev_r.status_code}")
             if ev_r.status_code == 200:
                 markets = "player_points,player_points_rebounds_assists,player_rebounds,player_assists,player_rebounds_assists,player_threes,player_turnovers,player_blocks,player_steals"
-                for ev in ev_r.json()[:8]:
+                for ev in ev_r.json()[:10]:
                     pr = requests.get(
                         f"https://api.the-odds-api.com/v4/sports/basketball_nba/events/{ev['id']}/odds?apiKey={odds_key}&regions=us,us_dfs&markets={markets}&oddsFormat=american",
                         timeout=8,
@@ -1690,11 +1692,11 @@ elif st.session_state.active_page == "fantasy":
         unsafe_allow_html=True,
     )
 
-    dfs_props_map, feed_diag = get_live_dfs_prop_lines()
+   dfs_props_map, feed_diag = get_live_dfs_prop_lines()
     name_col = "athlete_display_name" if "athlete_display_name" in reg_df.columns else "PLAYER_NAME"
     local_names = set(reg_df[name_col].dropna().unique()) if not reg_df.empty and name_col in reg_df.columns else set()
     board_names = {name.title() for name in dfs_props_map.keys()}
-    all_searchable_players = sorted(list(local_names.union(board_names)))
+    all_searchable_players = sorted(list(board_names)) if board_names else sorted(list(local_names))
 
     if not all_searchable_players:
         st.warning("No player data loaded yet. Check your Parquet data source or internet connection.")
