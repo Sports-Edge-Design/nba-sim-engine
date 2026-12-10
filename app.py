@@ -1865,7 +1865,7 @@ if player_props:
                 m11.metric("3PA", player_props.get("3PA", "—"))
                 m12.metric("FANTASY SCORE", player_props.get("FPTS", "—"))
 
-     line_row = {
+      line_row = {
                 "PLAYER": selected_fantasy_player,
                 "PTS": player_props.get("PTS", "—"),
                 "PRA": player_props.get("PRA", "—"),
