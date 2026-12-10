@@ -856,7 +856,7 @@ if st.session_state.active_page == "stats":
         ("FG Attempted", "FGA"), ("3PT Attempted", "FG3A")
     ]
 
-    with col_left:
+with col_left:
         st.markdown("### 📊 Stat Projections")
         rows = []
         for p_lbl, stat_key in table_specs:
@@ -866,7 +866,7 @@ if st.session_state.active_page == "stats":
             rows.append({
                 "Stat": p_lbl,
                 "Szn/Min": round(float(s_map.mean()), 3),
-                "Calib/Min": round(float(proj_rates[stat_key] / max(stat_mults[stat_key], 0.01)), 3),
+                "Calib/Min": round(float(np.mean(sims)) / max(projected_minutes, 1.0), 3),
                 "Proj Mean": round(float(np.mean(sims)), 2),
                 "Median": int(p50),
                 "25%-75%": f"{int(p25)} - {int(p75)}"
