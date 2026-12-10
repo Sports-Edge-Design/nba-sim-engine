@@ -767,56 +767,9 @@ stat_options = [
     "FG Attempted", "3PT Attempted", "Fantasy Score",
 ]
 stat_category = st.sidebar.selectbox("Stat Category", stat_options, index=3)
-# Auto-populate Benchmark Line from selected player's season average
-_stat_col_map = {
-    "Points": "PTS",
-    "Rebounds": "REB",
-    "Assists": "AST",
-    "3-Pointers Made": "FG3M",
-    "Turnovers": "TOV",
-    "Blocks": "BLK",
-    "Steals": "STL",
-    "FG Made": "FGM",
-    "FG Attempted": "FGA",
-    "3PT Attempted": "FG3A",
-}
+benchmark_value = st.sidebar.number_input("Benchmark Line", min_value=0.5, max_value=80.0, value=27.5, step=0.5)
+chart_window = st.sidebar.selectbox("Game Log Window (L5–Season)", ["L5", "L10", "L20", "2026-27 Season", "H2H vs Opp"], index=1)
 
-_p_rows = reg_df[reg_df["athlete_display_name"] == player_name]
-if not _p_rows.empty:
-    if stat_category in _stat_col_map and _stat_col_map[stat_category] in _p_rows.columns:
-        _raw_avg = float(_p_rows[_stat_col_map[stat_category]].mean())
-    elif stat_category == "PRA":
-        _raw_avg = float((_p_rows["PTS"] + _p_rows["REB"] + _p_rows["AST"]).mean())
-    elif stat_category == "Reb + Ast":
-        _raw_avg = float((_p_rows["REB"] + _p_rows["AST"]).mean())
-    elif stat_category == "Pts + Reb":
-        _raw_avg = float((_p_rows["PTS"] + _p_rows["REB"]).mean())
-    elif stat_category == "Pts + Ast":
-        _raw_avg = float((_p_rows["PTS"] + _p_rows["AST"]).mean())
-    elif stat_category == "Fantasy Score":
-        _raw_avg = float((
-            _p_rows["PTS"]
-            + 1.2 * _p_rows["REB"]
-            + 1.5 * _p_rows["AST"]
-            + 3.0 * _p_rows["STL"]
-            + 3.0 * _p_rows["BLK"]
-            - 1.0 * _p_rows["TOV"]
-        ).mean())
-    else:
-        _raw_avg = 10.0
-    _auto_line = max(0.5, min(150.0, round(_raw_avg * 2) / 2))
-else:
-    _auto_line = 10.0
-
-benchmark_value = st.sidebar.number_input(
-    "Benchmark Line (Auto-Synced to Avg)",
-    min_value=0.5,
-    max_value=150.0,
-    value=float(_auto_line),
-    step=0.5,
-    key=f"bench_{player_name}_{stat_category}"
-)
-chart_window = st.sidebar.selectbox("Game Log Window (L5-Season)", ["L5", "L10", "L20", "2026-27 Season", "H2H vs Opp"], index=1)
 p_team = reg_df[reg_df["athlete_display_name"] == player_name]["team_abbreviation"].iloc[-1]
 teammates = sorted(reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] != player_name)]["athlete_display_name"].unique())
 
@@ -834,16 +787,15 @@ injured_teammates = st.sidebar.multiselect(
     key=f"inj_{p_team}_{player_name}_{out_sig}"
 )
 
-with st.sidebar.expander("⚙️ Manual Matchup Overrides", expanded=False):
-    override_opponent = st.selectbox(
-        "Opponent",
-        ["AUTO"] + sorted(ts_df["team_abbreviation"].dropna().unique().tolist())
-    )
-    override_location = st.selectbox("Location", ["AUTO", "HOME", "AWAY", "NEUTRAL"])
-    foul_trouble_risk = st.selectbox("Foul Trouble Risk", ["Low", "Medium", "High"])
-    override_minutes = st.number_input("Minutes Override (0 = Auto)", min_value=0.0, max_value=48.0, value=0.0, step=0.5)
-    override_spread = st.number_input("Projected Margin Override (999 = Auto)", min_value=-50.0, max_value=999.0, value=999.0, step=0.5)
-    override_total = st.number_input("Projected Game Total Override (0 = Auto)", min_value=0.0, max_value=300.0, value=0.0, step=0.5)
+st.sidebar.subheader("Matchup Overrides")
+opp_options = ["AUTO"] + sorted(ts_df["team_abbreviation"].unique())
+override_opponent = st.sidebar.selectbox("Opponent", opp_options)
+override_location = st.sidebar.selectbox("Location", ["AUTO", "HOME", "AWAY", "NEUTRAL"])
+foul_trouble_risk = st.sidebar.selectbox("Foul Trouble Risk", ["Low", "Medium", "High"])
+override_minutes = st.sidebar.number_input("Minutes Override (0 = Auto)", min_value=0.0, max_value=48.0, value=0.0, step=0.5)
+override_spread = st.sidebar.number_input("Projected Margin Override (999 = Auto)", value=999.0, step=0.5)
+override_total = st.sidebar.number_input("Projected Game Total Override (0 = Auto)", value=0.0, step=0.5)
+
 # ==========================================
 # 3. RUN CALIBRATED MONTE CARLO SIMULATION
 # ==========================================
@@ -1135,9 +1087,9 @@ st.title("🏀 NBA MONTE CARLO ENGINE")
 matchup_display = game_info["matchup"] if override_opponent == "AUTO" else f"{p_team} vs {o_clean} (Override)"
 date_display = game_info["date_label"] if override_opponent == "AUTO" else f"Manual Matchup ({game_info['date_label']})"
 
-if st.session_state.active_page == "stats":
-    st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
-    st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Proj Margin: **{expected_margin:+.1f}**  |  Proj Total: **{expected_total:.1f}**")
+st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
+st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Proj Margin: **{expected_margin:+.1f}**  |  Proj Total: **{expected_total:.1f}**")
+
 # ==========================================
 # PAGE 1: FULL STATS, MONTE CARLO & BAR CHART
 # ==========================================
@@ -1836,55 +1788,46 @@ elif st.session_state.active_page == "fantasy":
         p_key = re.sub(r"\s+", " ", re.sub(r"\s+(jr|sr|ii|iii|iv)$", "", re.sub(r"[.\'\-]", "", selected_fantasy_player.strip().lower()))).strip()
         player_props = dfs_props_map.get(p_key, {})
 
-if player_props:
-        st.markdown(f"### 🎯 Live Upcoming Game Lines — **{selected_fantasy_player}**")
-        st.markdown("""
-        <style>
-        .st-key-page4_lines_grid div[data-testid="stMetric"] {
-            background: linear-gradient(145deg, rgba(14, 34, 62, 0.92), rgba(8, 20, 38, 0.96)) !important;
-            border: 1px solid rgba(56, 189, 248, 0.48) !important;
-            box-shadow: 0 0 15px rgba(56, 189, 248, 0.16) !important;
-            border-radius: 10px !important;
-        }
-        </style>
-        """, unsafe_allow_html=True)
-        with st.container(key="page4_lines_grid"):
+        if player_props:
+            st.markdown(f"### 🎯 Live Upcoming Game Lines — **{selected_fantasy_player}**")
+
             m1, m2, m3, m4, m5, m6 = st.columns(6)
-            m1.metric("PTS", player_props.get("PTS", "-"))
-            m2.metric("PRA", player_props.get("PRA", "-"))
-            m3.metric("REB", player_props.get("REB", "-"))
-            m4.metric("AST", player_props.get("AST", "-"))
-            m5.metric("REB+AST", player_props.get("RA", "-"))
-            m6.metric("3PM", player_props.get("3PM", "-"))
+            m1.metric("PTS", player_props.get("PTS", "—"))
+            m2.metric("PRA", player_props.get("PRA", "—"))
+            m3.metric("REB", player_props.get("REB", "—"))
+            m4.metric("AST", player_props.get("AST", "—"))
+            m5.metric("REB+AST", player_props.get("RA", "—"))
+            m6.metric("3PM", player_props.get("3PM", "—"))
 
             m7, m8, m9, m10, m11, m12 = st.columns(6)
-            m7.metric("TOV", player_props.get("TOV", "-"))
-            m8.metric("BLK", player_props.get("BLK", "-"))
-            m9.metric("STL", player_props.get("STL", "-"))
-            m10.metric("FGA", player_props.get("FGA", "-"))
-            m11.metric("3PA", player_props.get("3PA", "-"))
-            m12.metric("FANTASY SCORE", player_props.get("FPTS", "-"))
+            m7.metric("TOV", player_props.get("TOV", "—"))
+            m8.metric("BLK", player_props.get("BLK", "—"))
+            m9.metric("STL", player_props.get("STL", "—"))
+            m10.metric("FGA", player_props.get("FGA", "—"))
+            m11.metric("3PA", player_props.get("3PA", "—"))
+            m12.metric("FANTASY SCORE", player_props.get("FPTS", "—"))
 
-        line_row = {
-            "PLAYER": selected_fantasy_player,
-            "PTS": player_props.get("PTS", "-"),
-            "PRA": player_props.get("PRA", "-"),
-            "REB": player_props.get("REB", "-"),
-            "AST": player_props.get("AST", "-"),
-            "RA": player_props.get("RA", "-"),
-            "3PM": player_props.get("3PM", "-"),
-            "TOV": player_props.get("TOV", "-"),
-            "BLK": player_props.get("BLK", "-"),
-            "STL": player_props.get("STL", "-"),
-            "FGA": player_props.get("FGA", "-"),
-            "3PA": player_props.get("3PA", "-"),
-            "FANTASY SCORE": player_props.get("FPTS", "-"),
-        }
-        render_hud_table(pd.DataFrame([line_row]))
-else:
-    st.info(f"No upcoming game lines are currently posted on the board for **{selected_fantasy_player}**.")
+            line_row = {
+                "PLAYER": selected_fantasy_player,
+                "PTS": player_props.get("PTS", "—"),
+                "PRA": player_props.get("PRA", "—"),
+                "REB": player_props.get("REB", "—"),
+                "AST": player_props.get("AST", "—"),
+                "RA": player_props.get("RA", "—"),
+                "3PM": player_props.get("3PM", "—"),
+                "TOV": player_props.get("TOV", "—"),
+                "BLK": player_props.get("BLK", "—"),
+                "STL": player_props.get("STL", "—"),
+                "FGA": player_props.get("FGA", "—"),
+                "3PA": player_props.get("3PA", "—"),
+                "FANTASY SCORE": player_props.get("FPTS", "—"),
+            }
+            render_hud_table(pd.DataFrame([line_row]))
+        else:
+            st.info(f"No upcoming game lines are currently posted on the board for **{selected_fantasy_player}**.")
 
-if selected_stat_cat != "All Categories" and dfs_props_map:
+        # Optional Slate-Wide Stat Category View
+        if selected_stat_cat != "All Categories" and dfs_props_map:
             cat_rows = []
             for p_name, p_stats in sorted(dfs_props_map.items()):
                 if selected_stat_cat in p_stats:
@@ -1912,3 +1855,4 @@ if selected_stat_cat != "All Categories" and dfs_props_map:
         st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
     with b_col4:
         st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
+
