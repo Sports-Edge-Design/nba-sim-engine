@@ -6,6 +6,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from scipy.stats import norm, nbinom
+import math
 
 st.set_page_config(page_title="NBA Monte Carlo Engine", page_icon="🏀", layout="wide")
 
@@ -1892,14 +1893,19 @@ elif st.session_state.active_page == "fantasy":
                 render_hud_table(pd.DataFrame(cat_rows))
             else:
                 st.info(f"No **{selected_stat_cat}** lines are posted on the board yet.")
-    # Bottom Navigation Bar (4 Pages)
-    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
-    b_col1, b_col2, b_col3, b_col4 = st.columns(4)
-    with b_col1:
-        st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
-    with b_col2:
-        st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
-    with b_col3:
-        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
-    with b_col4:
-        st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
+    elif st.session_state.active_page == "research":
+    render_page_5(sim_results_df, dfs_props_map)
+
+# Bottom Navigation Bar (5 Pages)
+inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
+b_col1, b_col2, b_col3, b_col4, b_col5 = st.columns(5)
+with b_col1:
+    st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
+with b_col2:
+    st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
+with b_col3:
+    st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
+with b_col4:
+    st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
+with b_col5:
+    st.button("🔬 Curated Research", on_click=go_to_research, use_container_width=True, disabled=(st.session_state.active_page == "research"), key=f"{st.session_state.active_page}_nav5")
