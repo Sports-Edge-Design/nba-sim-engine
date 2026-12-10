@@ -323,7 +323,7 @@ def load_nba_data():
     return reg, hist, ts, dvp
 
 
-@st.cache_data(ttl=900, show_spinner="Fetching upcoming NBA schedule & odds...")
+@st.cache_data(ttl=600, show_spinner="Fetching upcoming NBA schedule & odds...")
 def get_upcoming_slate(days_ahead=7):
     abbr_fix = {"GSW": "GS", "NYK": "NY", "SAS": "SA", "NOP": "NO", "UTA": "UTAH", "WAS": "WSH"}
     slate = {}
@@ -377,76 +377,135 @@ def get_upcoming_slate(days_ahead=7):
     return slate
 
 
-@st.cache_data(ttl=600, show_spinner="Fetching live NBA injury report & news...")
+@st.cache_data(ttl=300, show_spinner="Fetching live NBA injury report & news...")
 def get_live_injuries_and_news():
-    abbr_fix = {"GSW": "GS", "NYK": "NY", "SAS": "SA", "NOP": "NO", "UTA": "UTAH", "WAS": "WSH"}
+    abbr_fix = {
+        "GSW": "GS", "NYK": "NY", "SAS": "SA", "NOP": "NO", "UTA": "UTAH", "WAS": "WSH",
+        "PHX": "PHX", "BKN": "BKN", "CHA": "CHA", "CHI": "CHI", "CLE": "CLE", "DAL": "DAL",
+        "DEN": "DEN", "DET": "DET", "HOU": "HOU", "IND": "IND", "LAC": "LAC", "LAL": "LAL",
+        "MEM": "MEM", "MIA": "MIA", "MIL": "MIL", "MIN": "MIN", "OKC": "OKC", "ORL": "ORL",
+        "PHI": "PHI", "POR": "POR", "SAC": "SAC", "TOR": "TOR", "ATL": "ATL", "BOS": "BOS",
+    }
+    team_name_to_abbr = {
+        "Atlanta Hawks": "ATL", "Boston Celtics": "BOS", "Brooklyn Nets": "BKN",
+        "Charlotte Hornets": "CHA", "Chicago Bulls": "CHI", "Cleveland Cavaliers": "CLE",
+        "Dallas Mavericks": "DAL", "Denver Nuggets": "DEN", "Detroit Pistons": "DET",
+        "Golden State Warriors": "GS", "Houston Rockets": "HOU", "Indiana Pacers": "IND",
+        "LA Clippers": "LAC", "Los Angeles Clippers": "LAC", "Los Angeles Lakers": "LAL",
+        "Memphis Grizzlies": "MEM", "Miami Heat": "MIA", "Milwaukee Bucks": "MIL",
+        "Minnesota Timberwolves": "MIN", "New Orleans Pelicans": "NO", "New York Knicks": "NY",
+        "Oklahoma City Thunder": "OKC", "Orlando Magic": "ORL", "Philadelphia 76ers": "PHI",
+        "Phoenix Suns": "PHX", "Portland Trail Blazers": "POR", "Sacramento Kings": "SAC",
+        "San Antonio Spurs": "SA", "Toronto Raptors": "TOR", "Utah Jazz": "UTAH",
+        "Washington Wizards": "WSH",
+    }
+
     injuries_by_team = {}
     news_items = []
+    headers = {"User-Agent": "Mozilla/5.0"}
 
+    # 1. Fetch Live ESPN News First (catches breaking late scratches immediately)
     try:
-        inj_url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
-        inj_data = requests.get(inj_url, timeout=6).json()
-        for team_entry in inj_data.get("injuries", []):
-            raw_abbr = team_entry.get("team", {}).get("abbreviation", "")
-            team_abbr = abbr_fix.get(raw_abbr, raw_abbr)
-            team_list = []
-            for item in team_entry.get("injuries", []):
-                athlete = item.get("athlete", {})
-                name = athlete.get("displayName", "")
-                status = item.get("status", "Unknown")
-                short_comment = item.get("shortComment", "") or item.get("longComment", "")
-                details = item.get("details", {})
-                inj_type = details.get("type", "")
-                return_date = details.get("returnDate", "")
-                if name:
-                    team_list.append({
-                        "name": name,
-                        "status": status,
-                        "type": inj_type,
-                        "return_date": return_date,
-                        "comment": short_comment
-                    })
-            if team_abbr:
-                injuries_by_team[team_abbr] = team_list
-    except Exception:
-        pass
-
-    try:
-        news_url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/news?limit=40"
-        news_data = requests.get(news_url, timeout=6).json()
+        news_url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/news?limit=50"
+        news_data = requests.get(news_url, headers=headers, timeout=8).json()
         for art in news_data.get("articles", []):
             headline = art.get("headline", "")
             desc = art.get("description", "")
             published = art.get("published", "")
             cats = art.get("categories", [])
             tags = set()
+            article_teams = set()
+            article_athletes = set()
+
             for c in cats:
                 if c.get("type") == "team":
-                    t_abbr = c.get("team", {}).get("abbreviation", "")
-                    if t_abbr:
-                        tags.add(abbr_fix.get(t_abbr, t_abbr))
+                    t_info = c.get("team", {})
+                    t_abbr = t_info.get("abbreviation", "")
+                    t_name = t_info.get("description", "") or t_info.get("displayName", "")
+                    resolved = abbr_fix.get(t_abbr, team_name_to_abbr.get(t_name, t_abbr))
+                    if resolved:
+                        tags.add(resolved)
+                        article_teams.add(resolved)
                 elif c.get("type") == "athlete":
                     a_name = c.get("athlete", {}).get("description", "")
                     if a_name:
                         tags.add(a_name)
+                        article_athletes.add(a_name)
+
             news_items.append({
                 "headline": headline,
                 "description": desc,
                 "published": published,
-                "tags": tags
+                "tags": tags,
+                "teams": article_teams,
+                "athletes": article_athletes,
             })
     except Exception:
         pass
 
-    return injuries_by_team, news_items
+    # 2. Fetch Official ESPN NBA Injuries Endpoint
+    try:
+        inj_url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries"
+        inj_data = requests.get(inj_url, headers=headers, timeout=8).json()
+        for team_entry in inj_data.get("injuries", []):
+            t_obj = team_entry.get("team", {})
+            raw_abbr = t_obj.get("abbreviation", "")
+            raw_name = t_obj.get("displayName", "") or team_entry.get("displayName", "")
+            team_abbr = abbr_fix.get(raw_abbr, team_name_to_abbr.get(raw_name, raw_abbr))
+
+            team_list = injuries_by_team.setdefault(team_abbr, [])
+            for item in team_entry.get("injuries", []):
+                athlete = item.get("athlete", {})
+                name = athlete.get("displayName", "") or athlete.get("fullName", "")
+                status = item.get("status", "Unknown")
+                short_comment = item.get("shortComment", "") or item.get("longComment", "")
+                details = item.get("details", {})
+                inj_type = details.get("type", "")
+                return_date = details.get("returnDate", "")
+                if name and not any(existing["name"] == name for existing in team_list):
+                    team_list.append({
+                        "name": name,
+                        "status": status,
+                        "type": inj_type,
+                        "return_date": return_date,
+                        "comment": short_comment,
+                    })
+    except Exception:
+        pass
+
+    # 3. Cross-Sync Breaking "Ruled Out" News Headlines into the Team Injury List
+    out_phrases = ("rule out", "ruled out", "will not play", "won't play", "sidelined", "out for")
+    for n in news_items:
+        h_low = n["headline"].lower()
+        if any(p in h_low for p in out_phrases):
+            for t_abbr in n["teams"]:
+                team_list = injuries_by_team.setdefault(t_abbr, [])
+                for a_name in n["athletes"]:
+                    if a_name.lower() in h_low and not any(x["name"] == a_name for x in team_list):
+                        team_list.append({
+                            "name": a_name,
+                            "status": "Out",
+                            "type": "Breaking News",
+                            "return_date": "",
+                            "comment": n["headline"],
+                        })
+
+    fetched_ts = datetime.datetime.now(ZoneInfo("America/New_York")).strftime("%I:%M %p ET")
+    return injuries_by_team, news_items, fetched_ts
 
 
 # ==========================================
 # 2. SIDEBAR CONTROLS
 # ==========================================
+if st.sidebar.button("🔄 Refresh Live Injuries & Odds", use_container_width=True):
+    get_live_injuries_and_news.clear()
+    get_upcoming_slate.clear()
+    st.rerun()
+
 reg_df, hist_df, ts_df, dvp_df = load_nba_data()
 slate = get_upcoming_slate()
-injuries_map, live_news = get_live_injuries_and_news()
+injuries_map, live_news, inj_updated_at = get_live_injuries_and_news()
+st.sidebar.caption(f"🟢 Live Injury Feed Synced: {inj_updated_at}")
 
 st.sidebar.header("⚙️ Simulation Controls")
 player_list = sorted(reg_df["athlete_display_name"].unique())
@@ -466,16 +525,17 @@ p_team = reg_df[reg_df["athlete_display_name"] == player_name]["team_abbreviatio
 teammates = sorted(reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] != player_name)]["athlete_display_name"].unique())
 
 team_injuries = injuries_map.get(p_team, [])
-auto_out_teammates = [
+auto_out_teammates = sorted([
     inj["name"] for inj in team_injuries
-    if inj["name"] in teammates and inj["status"].lower() in ["out", "suspension", "inactive"]
-]
+    if inj["name"] in teammates and any(k in inj["status"].lower() for k in ["out", "suspend", "inactive", "doubtful"])
+])
 
+out_sig = "_".join(auto_out_teammates)
 injured_teammates = st.sidebar.multiselect(
     "Injured Teammates (OUT - Auto-Synced)",
     options=teammates,
     default=auto_out_teammates,
-    key=f"inj_{p_team}_{player_name}"
+    key=f"inj_{p_team}_{player_name}_{out_sig}"
 )
 
 st.sidebar.subheader("Matchup Overrides")
@@ -597,11 +657,14 @@ restriction_min_adj = 0.0
 
 if player_own_inj:
     c_low = player_own_inj["comment"].lower()
-    if any(k in c_low for k in ["restriction", "limit", "minute", "ramp", "conditioning"]):
+    st_low = player_own_inj["status"].lower()
+    if "out" in st_low or "suspend" in st_low:
+        restriction_reason = f"LISTED OUT: {player_own_inj['comment']}"
+    elif any(k in c_low for k in ["restriction", "limit", "minute", "ramp", "conditioning"]):
         restriction_flag = True
         restriction_reason = f"Injury report note: {player_own_inj['comment']}"
         restriction_min_adj = -5.0
-    elif player_own_inj["status"].lower() in ["questionable", "day-to-day", "probable"]:
+    elif any(k in st_low for k in ["questionable", "day-to-day", "probable", "doubtful"]):
         restriction_reason = f"Listed {player_own_inj['status']}: {player_own_inj['comment']}"
 
 if not restriction_flag and len(player_df) >= 5:
