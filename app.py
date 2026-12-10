@@ -833,7 +833,7 @@ if st.session_state.active_page == "stats":
     st.dataframe(hit_df, use_container_width=True, hide_index=True)
 
     # Bottom Navigation Bar (Grey Buttons)
-    st.markdown("---")
+   # Bottom Navigation Bar (Grey Buttons)
     inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
     b_col1, b_col2 = st.columns(2)
     with b_col1:
@@ -947,7 +947,6 @@ elif st.session_state.active_page == "news":
             st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
 
     # Bottom Navigation Bar (Grey Buttons)
-    st.markdown("---")
     b_col1, b_col2 = st.columns(2)
     with b_col1:
         st.button("⬅️  📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, type="secondary")
