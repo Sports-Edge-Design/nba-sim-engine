@@ -499,8 +499,67 @@ def get_live_injuries_and_news():
     fetched_ts = datetime.datetime.now(ZoneInfo("America/New_York")).strftime("%I:%M %p ET")
     return injuries_by_team, news_items, fetched_ts
 
-get_espn_fantasy_projections
-# ==========================================
+@st.cache_data(ttl=1800, show_spinner="Fetching live ESPN Fantasy Basketball projections...")
+def get_espn_fantasy_projections(season_year=2027):
+    """
+    Fetches public ESPN Fantasy Basketball player projections (statSourceId == 1).
+    ESPN Stat IDs: 0=PTS, 1=BLK, 2=STL, 3=AST, 6=REB, 11=TOV, 13=FGM, 14=FGA, 17=3PM, 18=3PA, 40=MIN
+    """
+    url = f"https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba/seasons/{season_year}/segments/0/leaguedefaults/1?view=kona_player_info"
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "X-Fantasy-Filter": '{"players":{"limit":600,"sortPercOwned":{"sortPriority":1,"sortAsc":false}}}',
+    }
+    proj_lookup = {}
+    try:
+        resp = requests.get(url, headers=headers, timeout=10).json()
+        for entry in resp.get("players", []):
+            p_info = entry.get("player", {})
+            full_name = p_info.get("fullName", "")
+            if not full_name:
+                continue
+
+            best_stats = {}
+            for st_obj in p_info.get("stats", []):
+                if st_obj.get("statSourceId") == 1 and st_obj.get("seasonId") == season_year:
+                    avg_map = st_obj.get("averageStats") or st_obj.get("stats") or {}
+                    if avg_map:
+                        best_stats = avg_map
+                        if st_obj.get("statSplitTypeId") in (1, 2):
+                            break
+
+            if best_stats:
+                pts = float(best_stats.get("0", 0.0))
+                reb = float(best_stats.get("6", 0.0))
+                ast = float(best_stats.get("3", 0.0))
+                fg3m = float(best_stats.get("17", 0.0))
+                stl = float(best_stats.get("2", 0.0))
+                blk = float(best_stats.get("1", 0.0))
+                tov = float(best_stats.get("11", 0.0))
+                fga = float(best_stats.get("14", 0.0))
+                fg3a = float(best_stats.get("18", 0.0))
+                mins = float(best_stats.get("40", 0.0))
+                fpts = pts + reb + (2.0 * ast) + (4.0 * stl) + (4.0 * blk) - (2.0 * tov) + fg3m
+
+                proj_lookup[full_name.lower()] = {
+                    "Player": full_name,
+                    "MIN": round(mins, 1),
+                    "PTS": round(pts, 1),
+                    "REB": round(reb, 1),
+                    "AST": round(ast, 1),
+                    "PRA": round(pts + reb + ast, 1),
+                    "RA": round(reb + ast, 1),
+                    "FG3M": round(fg3m, 1),
+                    "STL": round(stl, 1),
+                    "BLK": round(blk, 1),
+                    "TOV": round(tov, 1),
+                    "FGA": round(fga, 1),
+                    "FG3A": round(fg3a, 1),
+                    "ESPN_FPTS": round(fpts, 1),
+                }
+    except Exception:
+        pass
+    return proj_lookup# ==========================================
 # 2. SIDEBAR CONTROLS
 # ==========================================
 if st.sidebar.button("🔄 Refresh Live Injuries & Schedule", use_container_width=True):
