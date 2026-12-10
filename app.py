@@ -1847,8 +1847,7 @@ elif st.session_state.active_page == "fantasy":
                 border-radius: 10px !important;
              }
             </style>
-            """)
-            with st.container(key="page4_lines_grid"):
+            """, unsafe_allow_html=True)
                 m1, m2, m3, m4, m5, m6 = st.columns(6)
             m1.metric("PTS", player_props.get("PTS", "—"))
             m2.metric("PRA", player_props.get("PRA", "—"))
