@@ -1881,7 +1881,7 @@ if player_props:
             "FANTASY SCORE": player_props.get("FPTS", "-"),
         }
         render_hud_table(pd.DataFrame([line_row]))
-        else:
+else:
             st.info(f"No upcoming game lines are currently posted on the board for **{selected_fantasy_player}**.")
 
         # Optional Slate-Wide Stat Category View
