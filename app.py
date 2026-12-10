@@ -551,7 +551,7 @@ st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
 st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Spread: **{expected_margin:+.1f}**  |  Total: **{expected_total:.1f}**")
 
 # ==========================================
-# PAGE 1: FULL STATS, MONTE CARLO & OUTLIER CHART
+# PAGE 1: FULL STATS, MONTE CARLO & NORMAL CANDLE CHART
 # ==========================================
 if st.session_state.active_page == "stats":
     if restriction_flag:
@@ -677,7 +677,7 @@ if st.session_state.active_page == "stats":
         st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
 
     # ==========================================
-    # HISTORICAL PROP LOG & SUPPORTING STATS (5 METRIC COLUMNS + CANDLE BAR CHART)
+    # HISTORICAL PROP LOG & SUPPORTING STATS (NORMAL CENTERED CANDLE BOX)
     # ==========================================
     stat_col_map = dict(table_specs)
     target_col = stat_col_map[stat_category]
@@ -739,15 +739,6 @@ if st.session_state.active_page == "stats":
 
         fig_bar = go.Figure()
 
-        fig_bar.add_hrect(
-            y0=benchmark_value, y1=y_ceiling,
-            fillcolor="rgba(74, 222, 128, 0.05)", line_width=0, layer="below"
-        )
-        fig_bar.add_hrect(
-            y0=0, y1=benchmark_value,
-            fillcolor="rgba(248, 113, 113, 0.05)", line_width=0, layer="below"
-        )
-
         fig_bar.add_trace(
             go.Bar(
                 x=x_labels,
@@ -757,7 +748,7 @@ if st.session_state.active_page == "stats":
                 text=[f"{int(v)}" for v in vals],
                 textposition="outside",
                 cliponaxis=False,
-                textfont=dict(color="#f8fafc", size=11 if total_gp <= 22 else 8.5, family="Arial Black"),
+                textfont=dict(color="#f8fafc", size=11 if total_gp <= 15 else 8.5, family="Arial Black"),
                 customdata=np.column_stack([short_dates, opps_clean, mins_vals, usg_vals]),
                 hovertemplate=(
                     "<b>%{customdata[0]} vs %{customdata[1]} · %{y}</b><br>"
@@ -770,22 +761,22 @@ if st.session_state.active_page == "stats":
         fig_bar.add_hline(
             y=benchmark_value,
             line_dash="dash",
-            line_color="rgba(248, 250, 252, 0.8)",
-            line_width=1.8,
+            line_color="#cbd5e1",
+            line_width=1.5,
             annotation_text=f"<b>Line: {benchmark_value}</b>",
             annotation_position="top right",
-            annotation_font=dict(color="#f8fafc", size=11),
+            annotation_font=dict(color="#f8fafc", size=10),
             annotation_bgcolor="rgba(15, 23, 42, 0.85)",
-            annotation_borderpad=3
+            annotation_borderpad=2
         )
 
         fig_bar.update_layout(
             template="plotly_dark",
             paper_bgcolor="#0e1117",
             plot_bgcolor="#0e1117",
-            height=340,
-            bargap=0.26,
-            margin=dict(l=16, r=20, t=28, b=48),
+            height=450,
+            bargap=0.22,
+            margin=dict(l=24, r=24, t=28, b=48),
             hovermode="closest",
             dragmode=False,
             hoverlabel=dict(
@@ -797,8 +788,8 @@ if st.session_state.active_page == "stats":
             xaxis=dict(
                 showgrid=False,
                 showspikes=False,
-                tickangle=0 if total_gp <= 14 else -45,
-                tickfont=dict(color="#cbd5e1", size=10 if total_gp <= 15 else 8.5)
+                tickangle=0 if total_gp <= 12 else -45,
+                tickfont=dict(color="#cbd5e1", size=9.5 if total_gp <= 12 else 8)
             ),
             yaxis=dict(
                 range=[0, y_ceiling],
@@ -809,7 +800,10 @@ if st.session_state.active_page == "stats":
             )
         )
 
-        st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
+        # Centered compact box matching your normal graph proportions
+        _, chart_col, _ = st.columns([0.18, 0.64, 0.18])
+        with chart_col:
+            st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
 
         # Supporting Stats Strip right beneath the graph
         sup1, sup2, sup3, sup4 = st.columns(4)
