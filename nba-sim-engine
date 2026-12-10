@@ -2028,7 +2028,19 @@ elif st.session_state.active_page == "fantasy":
             else:
                 st.info(f"No **{selected_stat_cat}** lines are posted on the board yet.")
 elif st.session_state.active_page == "research":
-         render_page_5(sim_results_df, dfs_props_map)
+    sim_rows = []
+    if "all_sims" in locals() and "table_specs" in locals():
+        for p_lbl, stat_key in table_specs:
+            if p_lbl in all_sims:
+                sims = all_sims[p_lbl]
+                sim_rows.append({
+                    "Player": player_name if "player_name" in locals() else "",
+                    "Stat": p_lbl,
+                    "Proj Mean": round(float(np.mean(sims)), 2),
+                    "Median": int(np.percentile(sims, 50)),
+                })
+    sim_results_df = pd.DataFrame(sim_rows)
+    render_page_5(sim_results_df, dfs_props_map)
 
 # Bottom Navigation Bar (5 Pages)
 inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
