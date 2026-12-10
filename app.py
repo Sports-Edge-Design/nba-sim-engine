@@ -718,12 +718,12 @@ if st.session_state.active_page == "stats":
         hit_pct = (above_cnt / total_gp) * 100.0
         win_avg = float(np.mean(vals))
 
-        m1, m2, m3, m4 = st.columns(4)
+        m1, m2, m3, m4, m5 = st.columns(5)
         m1.metric(f"{chart_window} Hit Rate", f"{hit_pct:.1f}%", f"{above_cnt} of {total_gp} Games")
         m2.metric(f"{chart_window} Average", f"{win_avg:.1f}", f"{win_avg - benchmark_value:+.1f} vs Line")
         m3.metric("Overs / Unders", f"{above_cnt}W - {below_cnt}L", f"Pushes: {push_cnt}")
         m4.metric("Avg Minutes", f"{chart_df['MIN_NUM'].mean():.1f} min")
-
+        m5.metric("Avg USG%", f"{chart_df['USG_PCT'].mean():.1f}%", f"{chart_df['USG_PCT'].mean() - szn_usg:+.1f}% vs Szn")
         colors = ["#4ade80" if v > benchmark_value else ("#94a3b8" if v == benchmark_value else "#f87171") for v in vals]
         x_labels = [
             f"{dt.strftime('%m/%d')}<br>vs {opp if pd.notna(opp) else ''}"
