@@ -559,7 +559,38 @@ def get_espn_fantasy_projections(season_year=2027):
                 }
     except Exception:
         pass
-    return proj_lookup# ==========================================
+    return proj_lookup
+@st.cache_data(ttl=900, show_spinner="Fetching live DFS prop lines...")
+def get_live_dfs_prop_lines():
+    """Fetches public NBA player prop lines (PTS, REB, AST, PRA, 3PM)."""
+    url = "https://api.prizepicks.com/projections?league_id=7&per_page=500&single_stat=true"
+    headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+    props_map = {}
+    stat_map = {
+        "Points": "PTS",
+        "Rebounds": "REB",
+        "Assists": "AST",
+        "Pts+Rebs+Asts": "PRA",
+        "3-PT Made": "3PM",
+    }
+    try:
+        resp = requests.get(url, headers=headers, timeout=10).json()
+        players = {}
+        for item in resp.get("included", []):
+            if item.get("type") == "new_player":
+                players[item.get("id")] = item.get("attributes", {}).get("name", "")
+        for proj in resp.get("data", []):
+            attrs = proj.get("attributes", {})
+            stat_type = stat_map.get(attrs.get("stat_type"))
+            line_score = attrs.get("line_score")
+            p_id = proj.get("relationships", {}).get("new_player", {}).get("data", {}).get("id")
+            p_name = players.get(p_id, "").strip().lower()
+            if p_name and stat_type and line_score is not None:
+                props_map.setdefault(p_name, {})[stat_type] = float(line_score)
+    except Exception:
+        pass
+    return props_map
+    #==========================================
 # 2. SIDEBAR CONTROLS
 # ==========================================
 if st.sidebar.button("🔄 Refresh Live Injuries & Schedule", use_container_width=True):
