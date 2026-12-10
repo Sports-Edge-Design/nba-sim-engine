@@ -1607,7 +1607,8 @@ elif st.session_state.active_page == "backtest":
                         if (not dvp_sub_bt.empty and f"{c_stat}_DVP_MULT" in dvp_sub_bt.columns)
                         else 1.0
                      )
-
+                    final_r = blend_r * c_dvp_bt * pace_m_bt * rest_m_bt
+                   
                     r36_bt = pm_hist * 36.0 if len(pm_hist) >= 12 else pm_curr * 36.0
                     m36_bt = max(0.25, float(r36_bt.mean()))
                     v36_bt = max(m36_bt * 1.20, float(r36_bt.var()))
