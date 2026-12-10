@@ -1553,8 +1553,81 @@ elif st.session_state.active_page == "fantasy":
 
     espn_proj_map = get_espn_fantasy_projections(season_year=2027)
     all_searchable_players = sorted(
-        list(set(reg_df["PLAYER_NAME"].dropna().unique()).union({v["Player"] for v in espn_proj_map.values()}))
-    )
+       espn_proj_map = get_espn_fantasy_projections(season_year=2027)
+    name_col = "athlete_display_name" if "athlete_display_name" in reg_df.columns else "PLAYER_NAME"
+    local_names = set(reg_df[name_col].dropna().unique()) if not reg_df.empty and name_col in reg_df.columns else set()
+    all_searchable_players = sorted(list(local_names.union({v["Player"] for v in espn_proj_map.values()})))
+
+    if not all_searchable_players:
+        st.warning("No player data loaded yet. Check your Parquet data source or internet connection.")
+    else:
+        default_idx = all_searchable_players.index("Nikola Jokic") if "Nikola Jokic" in all_searchable_players else 0
+        search_col1, search_col2 = st.columns([2, 1])
+        with search_col1:
+            selected_fantasy_player = st.selectbox(
+                "🔍 Search Any NBA Player (Type Name to Filter)",
+                options=all_searchable_players,
+                index=default_idx,
+                key="fantasy_player_search_box",
+            )
+        with search_col2:
+            st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+            if st.button("🔄 Refresh ESPN Fantasy Feed", use_container_width=True):
+                get_espn_fantasy_projections.clear()
+                st.rerun()
+
+        p_key = selected_fantasy_player.strip().lower()
+        espn_data = espn_proj_map.get(p_key)
+
+        # Pull local dataset baseline safely regardless of column casing
+        date_col = "game_date" if "game_date" in reg_df.columns else ("GAME_DATE" if "GAME_DATE" in reg_df.columns else None)
+        p_reg = reg_df[reg_df[name_col].str.lower() == p_key].copy() if not reg_df.empty and name_col in reg_df.columns else pd.DataFrame()
+        if not p_reg.empty and date_col:
+            p_reg = p_reg.sort_values(date_col)
+
+        if espn_data:
+            st.markdown(f"### 📡 Live ESPN Fantasy Consensus — **{espn_data['Player']}**")
+            m1, m2, m3, m4, m5, m6 = st.columns(6)
+            m1.metric("ESPN FPTS", f"{espn_data['ESPN_FPTS']}")
+            m2.metric("Proj PTS", f"{espn_data['PTS']}")
+            m3.metric("Proj REB", f"{espn_data['REB']}")
+            m4.metric("Proj AST", f"{espn_data['AST']}")
+            m5.metric("Proj PRA", f"{espn_data['PRA']}")
+            m6.metric("Proj 3PM", f"{espn_data['FG3M']}")
+
+            st.markdown("#### Full Projected Box Score (ESPN Consensus)")
+            espn_table_df = pd.DataFrame([espn_data])[["Player", "MIN", "PTS", "REB", "AST", "PRA", "RA", "FG3M", "STL", "BLK", "TOV", "ESPN_FPTS"]]
+            render_hud_table(espn_table_df)
+        else:
+            st.info(f"Live ESPN Fantasy projection split is currently unavailable for **{selected_fantasy_player}** (outside top 600 rostered or off-season feed). Showing your local model & historical baseline below.")
+
+        if not p_reg.empty:
+            cols_lower = {c.lower(): c for c in p_reg.columns}
+            pts_c = cols_lower.get("points") or cols_lower.get("pts")
+            reb_c = cols_lower.get("rebounds") or cols_lower.get("reb")
+            ast_c = cols_lower.get("assists") or cols_lower.get("ast")
+
+            if pts_c and reb_c and ast_c:
+                recent_10 = p_reg.tail(10)
+                season_avg_pts = round(p_reg[pts_c].mean(), 1)
+                season_avg_reb = round(p_reg[reb_c].mean(), 1)
+                season_avg_ast = round(p_reg[ast_c].mean(), 1)
+                season_avg_pra = round((p_reg[pts_c] + p_reg[reb_c] + p_reg[ast_c]).mean(), 1)
+                l10_pts = round(recent_10[pts_c].mean(), 1)
+                l10_reb = round(recent_10[reb_c].mean(), 1)
+                l10_ast = round(recent_10[ast_c].mean(), 1)
+                l10_pra = round((recent_10[pts_c] + recent_10[reb_c] + recent_10[ast_c]).mean(), 1)
+
+                st.markdown("### 📊 Local Dataset Baseline vs. ESPN Consensus")
+                comp_rows = [
+                    {"Source": "Current Season Avg", "PTS": season_avg_pts, "REB": season_avg_reb, "AST": season_avg_ast, "PRA": season_avg_pra},
+                    {"Source": "Last 10 Games Avg", "PTS": l10_pts, "REB": l10_reb, "AST": l10_ast, "PRA": l10_pra},
+                ]
+                if espn_data:
+                    comp_rows.append(
+                        {"Source": "ESPN Fantasy Consensus", "PTS": espn_data["PTS"], "REB": espn_data["REB"], "AST": espn_data["AST"], "PRA": espn_data["PRA"]}
+                    )
+                render_hud_table(pd.DataFrame(comp_rows))
 
     if not all_searchable_players:
         st.warning("No player data loaded yet. Check your Parquet data source or internet connection.")
