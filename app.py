@@ -589,7 +589,7 @@ target_dt = game_info["game_date"]
 is_b2b = ((target_dt - team_games_dates.iloc[-1].normalize()).days == 1) if not team_games_dates.empty else False
 b2b_mult = 0.975 if is_b2b else 1.0
 
-# Calibration #3: Dampened Home/Away Splits (requires >=15 games, 50% regression toward 1.0)
+# Dampened Home/Away Splits (requires >=15 games, 50% regression toward 1.0)
 if override_location == "NEUTRAL":
     loc_str, loc_mult = "NEUTRAL", 1.0
 else:
@@ -635,7 +635,6 @@ for tm_full in injured_teammates:
             for s in core_stats:
                 on_s = (on_g[s] / on_g["MIN_NUM"]).mean()
                 off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
-                # Calibration #1: Tighter per-minute on/off caps (0.90 to 1.15) to avoid volume double-counting
                 stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.90, 1.15))
             on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
             impact_breakdown_rows.append({
@@ -654,7 +653,7 @@ for tm_full in injured_teammates:
                 "PTS/36 Impact": "0.0"
             })
 
-# Calibration #1b: Dampen per-minute rate boost if minutes already jumped > 2.5 mins
+# Dampen per-minute rate boost if minutes already jumped > 2.5 mins
 if combined_min_delta > 2.5:
     for s in core_stats:
         if stat_on_off[s] > 1.0:
@@ -729,7 +728,7 @@ t_mins = np.clip(
     4.0, 53.0
 )
 
-# Calibration #2: Empirical Bayes Shrinkage (k=12) blending 2026-27 EWMA with 2025-27 baseline
+# Empirical Bayes Shrinkage (k=12) blending 2026-27 EWMA with 2025-27 baseline
 n_curr_gp = len(player_df)
 eb_weight = n_curr_gp / (n_curr_gp + 12.0)
 
@@ -782,7 +781,6 @@ above_prob = float(np.mean(p_sims > benchmark_value) * 100.0)
 below_prob = float(np.mean(p_sims < benchmark_value) * 100.0)
 push_prob = float(np.mean(p_sims == benchmark_value) * 100.0)
 
-# Calibration #4: Pure Statistical Probability Edge vs 50.0% Neutral Baseline
 win_prob = max(above_prob, below_prob)
 prob_edge_vs_50 = win_prob - 50.0
 
@@ -795,7 +793,7 @@ st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
 st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Proj Margin: **{expected_margin:+.1f}**  |  Proj Total: **{expected_total:.1f}**")
 
 # ==========================================
-# PAGE 1: FULL STATS, MONTE CARLO & CANDLE CHART
+# PAGE 1: FULL STATS, MONTE CARLO & BAR CHART
 # ==========================================
 if st.session_state.active_page == "stats":
     if restriction_flag:
@@ -856,18 +854,19 @@ if st.session_state.active_page == "stats":
         ("FG Attempted", "FGA"), ("3PT Attempted", "FG3A")
     ]
 
-with col_left:
+    with col_left:
         st.markdown("### 📊 Stat Projections")
         rows = []
         for p_lbl, stat_key in table_specs:
             sims = all_sims[p_lbl]
             p25, p50, p75 = np.percentile(sims, [25, 50, 75])
             s_map = player_df[stat_key] / player_df["MIN_NUM"]
+            sim_mean_val = float(np.mean(sims))
             rows.append({
                 "Stat": p_lbl,
                 "Szn/Min": round(float(s_map.mean()), 3),
-                "Calib/Min": round(float(np.mean(sims)) / max(projected_minutes, 1.0), 3),
-                "Proj Mean": round(float(np.mean(sims)), 2),
+                "Calib/Min": round(sim_mean_val / max(projected_minutes, 1.0), 3),
+                "Proj Mean": round(sim_mean_val, 2),
                 "Median": int(p50),
                 "25%-75%": f"{int(p25)} - {int(p75)}"
             })
