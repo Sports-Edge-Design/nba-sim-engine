@@ -1714,11 +1714,11 @@ elif st.session_state.active_page == "fantasy":
                 get_live_dfs_prop_lines.clear()
                 st.rerun()
 
-    st.caption(
-    f"📡 Live Board Status: {len(dfs_props_map)} players active on board ({feed_diag})"
-    if dfs_props_map
-    else f"📡 Live Board Status: 0 active lines returned — Diagnostics: {feed_diag}"
-)
+        st.caption(
+            f"📡 Live Board Status: {len(dfs_props_map)} players active on board ({feed_diag})"
+            if dfs_props_map
+            else f"📡 Live Board Status: 0 active lines returned — Diagnostics: {feed_diag}"
+        )
 
         p_key = selected_fantasy_player.strip().lower()
         player_props = dfs_props_map.get(p_key, {})
