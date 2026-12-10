@@ -404,7 +404,7 @@ def get_live_injuries_and_news():
     news_items = []
     headers = {"User-Agent": "Mozilla/5.0"}
 
-    # 1. Fetch Live ESPN News First (catches breaking late scratches immediately)
+    # 1. Fetch Live ESPN News First (catches breaking late scratches & minutes limits)
     try:
         news_url = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/news?limit=50"
         news_data = requests.get(news_url, headers=headers, timeout=8).json()
@@ -623,10 +623,14 @@ for tm_full in injured_teammates:
     tm_df = reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] == tm_full)]
     if not tm_df.empty:
         tm_games = set(tm_df["game_id"].unique())
+        tm_usg = float(tm_df["USG_PCT"].mean())
+        # Weight on/off impact by the absent teammate's usage share so low-usage role players don't inflate stars
+        usg_weight = float(np.clip(tm_usg / 22.0, 0.30, 1.0))
+
         off_g = p_tg[~p_tg["game_id"].isin(tm_games)]
         on_g = p_tg[p_tg["game_id"].isin(tm_games)]
         if len(off_g) >= 3 and len(on_g) >= 3:
-            w = min(1.0, len(off_g) / 14.0)
+            w = min(1.0, len(off_g) / 14.0) * usg_weight
             m_delta = (off_g["MIN_NUM"].mean() - on_g["MIN_NUM"].mean()) * w
             u_delta = (off_g["USG_PCT"].mean() - on_g["USG_PCT"].mean()) * w
             pts_pm_delta = ((off_g["PTS"] / off_g["MIN_NUM"]).mean() - (on_g["PTS"] / on_g["MIN_NUM"]).mean()) * 36.0 * w
@@ -635,7 +639,7 @@ for tm_full in injured_teammates:
             for s in core_stats:
                 on_s = (on_g[s] / on_g["MIN_NUM"]).mean()
                 off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
-                stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.90, 1.15))
+                stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.93, 1.09))
             on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
             impact_breakdown_rows.append({
                 "Absent Teammate": tm_full,
@@ -659,35 +663,69 @@ if combined_min_delta > 2.5:
         if stat_on_off[s] > 1.0:
             stat_on_off[s] = 1.0 + 0.65 * (stat_on_off[s] - 1.0)
 
+# ==========================================
+# INJURY & MINUTES RESTRICTION DETECTION (OFFICIAL + BREAKING NEWS + POST-RETURN RAMP-UP)
+# ==========================================
 player_own_inj = next((inj for inj in team_injuries if inj["name"] == player_name), None)
 restriction_flag = False
 restriction_reason = ""
 restriction_min_adj = 0.0
+ramp_up_cap = None
 
+restrict_keywords = ["restriction", "limit", "minute", "ramp", "conditioning", "workload"]
+
+# Check official injury report first
 if player_own_inj:
     c_low = player_own_inj["comment"].lower()
     st_low = player_own_inj["status"].lower()
     if "out" in st_low or "suspend" in st_low:
         restriction_reason = f"LISTED OUT: {player_own_inj['comment']}"
-    elif any(k in c_low for k in ["restriction", "limit", "minute", "ramp", "conditioning"]):
+    elif any(k in c_low for k in restrict_keywords):
         restriction_flag = True
         restriction_reason = f"Injury report note: {player_own_inj['comment']}"
-        restriction_min_adj = -5.0
+        restriction_min_adj = -5.5
     elif any(k in st_low for k in ["questionable", "day-to-day", "probable", "doubtful"]):
         restriction_reason = f"Listed {player_own_inj['status']}: {player_own_inj['comment']}"
 
-if not restriction_flag and len(player_df) >= 5:
-    recent_dates = player_df["GAME_DT"].tail(3).values
-    if len(recent_dates) >= 2:
-        gap_days = (pd.Timestamp(recent_dates[-1]) - pd.Timestamp(recent_dates[-2])).days
-        if gap_days >= 10 and player_df["MIN_NUM"].iloc[-1] < (player_df["MIN_NUM"].iloc[:-1].tail(10).mean() - 4.0):
+# Check live ESPN news headlines/descriptions (catches players listed 'Healthy' on a coach minutes cap)
+if not restriction_flag and not restriction_reason:
+    for art in live_news:
+        text_blob = f"{art['headline']} {art['description']}".lower()
+        if player_name.lower() in text_blob and any(k in text_blob for k in restrict_keywords):
             restriction_flag = True
-            restriction_reason = f"Returned from {gap_days}-day absence ({player_df['MIN_NUM'].iloc[-1]:.0f} min last game)"
-            restriction_min_adj = -4.0
+            restriction_reason = f"Live news report: {art['headline']}"
+            restriction_min_adj = -5.5
+            break
+
+# Check recent box score gap for post-injury minutes ramp-up
+if len(player_df) >= 3:
+    recent_dates = player_df["GAME_DT"].tail(4).values
+    max_gap = max(
+        (pd.Timestamp(recent_dates[i]) - pd.Timestamp(recent_dates[i - 1])).days
+        for i in range(1, len(recent_dates))
+    )
+    last_2_max_min = float(player_df["MIN_NUM"].tail(2).max())
+    prior_avg_min = float(player_df["MIN_NUM"].iloc[:-2].mean()) if len(player_df) > 2 else last_2_max_min
+
+    if max_gap >= 10 and last_2_max_min < (prior_avg_min - 4.5):
+        ramp_up_cap = round((last_2_max_min + 2.5) * 2) / 2
+        if not restriction_flag:
+            restriction_flag = True
+            restriction_reason = f"Post-absence ramp-up ({max_gap}-day gap; recent max {last_2_max_min:.0f} min)"
+        else:
+            restriction_reason += f" | Ramp-up cap: {ramp_up_cap:.1f} min"
 
 combined_min_delta = float(np.clip(combined_min_delta, -3.5, 6.5))
 ewma_min = float(player_df["MIN_NUM"].ewm(span=12, adjust=False).mean().iloc[-1])
 auto_min = max(8.0, round((ewma_min + combined_min_delta + restriction_min_adj) * 2) / 2)
+
+# Apply strict post-return ramp-up ceiling if active
+if ramp_up_cap is not None:
+    auto_min = min(auto_min, ramp_up_cap)
+elif restriction_flag and len(player_df) >= 2:
+    recent_cap = round((float(player_df["MIN_NUM"].tail(2).max()) + 3.5) * 2) / 2
+    auto_min = min(auto_min, max(14.0, recent_cap))
+
 projected_minutes = auto_min if override_minutes == 0.0 else override_minutes
 projected_usg = float(np.clip(l10_usg + combined_usg_delta, 8.0, 45.0))
 
@@ -717,10 +755,12 @@ N_SIMS = 30000
 rng = np.random.default_rng(seed=42)
 foul_adj = {"Low": 0.0, "Medium": -1.2, "High": -2.8}[foul_trouble_risk]
 base_min = max(5.0, projected_minutes + foul_adj)
-hist_min_sd = float(np.clip(player_df["MIN_NUM"].tail(20).std(), 2.2, 6.0)) if len(player_df) >= 5 else 2.5
+hist_min_sd = float(np.clip(player_df["MIN_NUM"].tail(20).std(), 2.2, 5.5)) if len(player_df) >= 5 else 2.5
+if restriction_flag:
+    hist_min_sd = min(hist_min_sd, 2.2)
 
 blowout_prob = float(np.clip((abs(expected_margin) - 8.5) * 0.018, 0.02, 0.25))
-ot_prob = float(np.clip(0.06 - abs(expected_margin) * 0.003, 0.01, 0.06))
+ot_prob = 0.0 if restriction_flag else float(np.clip(0.06 - abs(expected_margin) * 0.003, 0.01, 0.06))
 regime = rng.choice([0, 1, 2], size=N_SIMS, p=[1.0 - blowout_prob - ot_prob, blowout_prob, ot_prob])
 t_mins = np.clip(
     np.where(regime == 0, rng.normal(base_min, hist_min_sd, N_SIMS),
@@ -728,7 +768,7 @@ t_mins = np.clip(
     4.0, 53.0
 )
 
-# Empirical Bayes Shrinkage (k=12) blending 2026-27 EWMA with 2025-27 baseline
+# Empirical Bayes Shrinkage (k=12) + Winsorized Outlier Guard
 n_curr_gp = len(player_df)
 eb_weight = n_curr_gp / (n_curr_gp + 12.0)
 
@@ -738,7 +778,14 @@ for stat in core_stats:
     per_min_hist = player_full_hist[stat] / player_full_hist["MIN_NUM"]
     rates_df[stat] = per_min_curr
 
-    ewma_curr = float(per_min_curr.ewm(span=12, adjust=False).mean().iloc[-1])
+    # Winsorize single-game per-minute outliers (e.g., 33 pts in 21 mins) at 90th percentile of career baseline
+    if len(per_min_hist) >= 10:
+        cap_90 = float(np.percentile(per_min_hist, 90))
+        per_min_curr_clean = np.minimum(per_min_curr, max(cap_90, float(per_min_hist.mean()) * 1.25))
+    else:
+        per_min_curr_clean = per_min_curr
+
+    ewma_curr = float(pd.Series(per_min_curr_clean).ewm(span=12, adjust=False).mean().iloc[-1])
     base_prior = float(per_min_hist.mean()) if not per_min_hist.empty else ewma_curr
     blended_rate = (eb_weight * ewma_curr) + ((1.0 - eb_weight) * base_prior)
 
@@ -797,7 +844,7 @@ st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_displ
 # ==========================================
 if st.session_state.active_page == "stats":
     if restriction_flag:
-        st.warning(f"⚠️ **Minutes Restriction Alert:** {restriction_reason} (Auto-adjusted {restriction_min_adj:+.1f} min)")
+        st.warning(f"⚠️ **Minutes Restriction Alert:** {restriction_reason} → Capped/Adjusted to **{projected_minutes:.1f} min**")
     elif restriction_reason:
         st.warning(f"🩹 **Player Injury Status:** {restriction_reason}")
 
@@ -806,12 +853,12 @@ if st.session_state.active_page == "stats":
     c1.metric(f"Projected {stat_category}", f"{proj_mean:.2f}", f"Median: {proj_med} ({proj_mean - benchmark_value:+.2f} vs Line)")
     c2.metric(f"Sim Above {benchmark_value}", f"{above_prob:.1f}%", f"{above_prob - 50.0:+.1f}% vs 50/50")
     c3.metric(f"Sim Below {benchmark_value}", f"{below_prob:.1f}%", f"Push: {push_prob:.1f}%" if push_prob > 0 else f"{below_prob - 50.0:+.1f}% vs 50/50")
-    c4.metric("Projected Minutes", f"{projected_minutes:.1f}", f"{combined_min_delta + restriction_min_adj:+.1f} adj")
+    c4.metric("Projected Minutes", f"{projected_minutes:.1f}", f"{projected_minutes - ewma_min:+.1f} vs EWMA")
     c5.metric("Projected USG%", f"{projected_usg:.1f}%", f"Szn: {szn_usg:.1f}% ({combined_usg_delta:+.1f}%)")
 
     # Calibrated Monte Carlo Simulation Outcome Summary
     lean_side = "ABOVE" if above_prob > below_prob else ("BELOW" if below_prob > above_prob else "NEUTRAL")
-    if prob_edge_vs_50 >= 10.0 and n_curr_gp >= 15:
+    if prob_edge_vs_50 >= 10.0 and n_curr_gp >= 15 and not restriction_flag:
         confidence_tag = f"High-Confidence Lean (+{prob_edge_vs_50:.1f}% prob edge)"
     elif prob_edge_vs_50 >= 5.0:
         confidence_tag = f"Moderate Statistical Lean (+{prob_edge_vs_50:.1f}% prob edge)"
@@ -1093,12 +1140,12 @@ elif st.session_state.active_page == "news":
     st.markdown(f"## 📰 Live News, Injury Report & Impact Summary — {player_name}")
 
     if restriction_flag:
-        st.warning(f"⚠️ **Minutes Restriction Alert:** {restriction_reason} (Auto-adjusted {restriction_min_adj:+.1f} min)")
+        st.warning(f"⚠️ **Minutes Restriction Alert:** {restriction_reason} → Capped/Adjusted to **{projected_minutes:.1f} min**")
     elif restriction_reason:
         st.warning(f"🩹 **Player Injury Status:** {restriction_reason}")
 
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Projected Minutes", f"{projected_minutes:.1f} min", f"{combined_min_delta + restriction_min_adj:+.1f} min impact")
+    k1.metric("Projected Minutes", f"{projected_minutes:.1f} min", f"{projected_minutes - ewma_min:+.1f} vs EWMA")
     k2.metric("Projected USG%", f"{projected_usg:.1f}%", f"{combined_usg_delta:+.1f}% from OUTs")
     k3.metric("Active OUT Teammates", f"{len(injured_teammates)}")
     k4.metric("Opponent Listed Injuries", f"{len(injuries_map.get(o_clean, []))}")
