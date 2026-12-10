@@ -1702,7 +1702,31 @@ elif st.session_state.active_page == "backtest":
     
     # Bottom Navigation Bar (4 Pages)
 elif st.session_state.active_page == "fantasy":
-    default_idx = all_searchable_players.index("Amen Thompson") if "Amen Thompson" in all_searchable_players else 0
+    st.button("⬅️ 📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
+    st.markdown(
+        """
+        <div class='hud-panel' style='padding: 20px; border-left: 4px solid #f59e0b; margin-bottom: 18px;'>
+            <div style='font-family:Orbitron; font-size:20px; font-weight:800; color:#f8fafc;'>
+                🎯 UPCOMING GAME PLAYER LINES
+            </div>
+            <div style='color:#94a3b8; font-size:13px; margin-top:4px;'>
+                Search any NBA player on the upcoming slate to view live platform lines (PTS, PRA, REB, AST, RA, 3PM, TOV, BLK, STL, FGA, 3PA, FPTS).
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    dfs_props_map, feed_diag = get_live_dfs_prop_lines()
+    name_col = "athlete_display_name" if "athlete_display_name" in reg_df.columns else "PLAYER_NAME"
+    local_names = set(reg_df[name_col].dropna().unique()) if not reg_df.empty and name_col in reg_df.columns else set()
+    board_names = {name.title() for name in dfs_props_map.keys()}
+    all_searchable_players = sorted(list(board_names)) if board_names else sorted(list(local_names))
+
+    if not all_searchable_players:
+        st.warning("No player data loaded yet. Check your Parquet data source or internet connection.")
+    else:
+        default_idx = all_searchable_players.index("Amen Thompson") if "Amen Thompson" in all_searchable_players else 0
         stat_categories = ["All Categories", "PTS", "PRA", "REB", "AST", "RA", "3PM", "TOV", "BLK", "STL", "FGA", "3PA", "FPTS"]
 
         search_col1, search_col2, search_col3 = st.columns([2, 1.2, 1])
