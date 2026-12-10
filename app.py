@@ -204,8 +204,8 @@ def generate_research_projections(sim_results_df, dfs_props_map, min_prob=0.62):
             if line_val is None or proj_mean is None or line_val == "-":
                 continue
 
-        line_val = float(line_val)
-        edge = proj_mean - line_val
+            line_val = float(line_val)
+            edge = proj_mean - line_val
 
             # Filter out extreme goblin/demon lines: keep only standard lines near player's normal baseline
             if abs(edge) > max(proj_mean * 0.35, 2.5) or abs(edge) > (max(float(proj_std or 1.0), 1.0) * 1.35):
