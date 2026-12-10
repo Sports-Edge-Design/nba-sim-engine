@@ -1849,38 +1849,38 @@ if player_props:
         </style>
         """, unsafe_allow_html=True)
         with st.container(key="page4_lines_grid"):
-                m1, m2, m3, m4, m5, m6 = st.columns(6)
-                m1.metric("PTS", player_props.get("PTS", "—"))
-                m2.metric("PRA", player_props.get("PRA", "—"))
-                m3.metric("REB", player_props.get("REB", "—"))
-                m4.metric("AST", player_props.get("AST", "—"))
-                m5.metric("REB+AST", player_props.get("RA", "—"))
-                m6.metric("3PM", player_props.get("3PM", "—"))
+            m1, m2, m3, m4, m5, m6 = st.columns(6)
+            m1.metric("PTS", player_props.get("PTS", "-"))
+            m2.metric("PRA", player_props.get("PRA", "-"))
+            m3.metric("REB", player_props.get("REB", "-"))
+            m4.metric("AST", player_props.get("AST", "-"))
+            m5.metric("REB+AST", player_props.get("RA", "-"))
+            m6.metric("3PM", player_props.get("3PM", "-"))
 
-                m7, m8, m9, m10, m11, m12 = st.columns(6)
-                m7.metric("TOV", player_props.get("TOV", "—"))
-                m8.metric("BLK", player_props.get("BLK", "—"))
-                m9.metric("STL", player_props.get("STL", "—"))
-                m10.metric("FGA", player_props.get("FGA", "—"))
-                m11.metric("3PA", player_props.get("3PA", "—"))
-                m12.metric("FANTASY SCORE", player_props.get("FPTS", "—"))
+            m7, m8, m9, m10, m11, m12 = st.columns(6)
+            m7.metric("TOV", player_props.get("TOV", "-"))
+            m8.metric("BLK", player_props.get("BLK", "-"))
+            m9.metric("STL", player_props.get("STL", "-"))
+            m10.metric("FGA", player_props.get("FGA", "-"))
+            m11.metric("3PA", player_props.get("3PA", "-"))
+            m12.metric("FANTASY SCORE", player_props.get("FPTS", "-"))
 
-            line_row = {
-                "PLAYER": selected_fantasy_player,
-                "PTS": player_props.get("PTS", "—"),
-                "PRA": player_props.get("PRA", "—"),
-                "REB": player_props.get("REB", "—"),
-                "AST": player_props.get("AST", "—"),
-                "RA": player_props.get("RA", "—"),
-                "3PM": player_props.get("3PM", "—"),
-                "TOV": player_props.get("TOV", "—"),
-                "BLK": player_props.get("BLK", "—"),
-                "STL": player_props.get("STL", "—"),
-                "FGA": player_props.get("FGA", "—"),
-                "3PA": player_props.get("3PA", "—"),
-                "FANTASY SCORE": player_props.get("FPTS", "—"),
-            }
-            render_hud_table(pd.DataFrame([line_row]))
+        line_row = {
+            "PLAYER": selected_fantasy_player,
+            "PTS": player_props.get("PTS", "-"),
+            "PRA": player_props.get("PRA", "-"),
+            "REB": player_props.get("REB", "-"),
+            "AST": player_props.get("AST", "-"),
+            "RA": player_props.get("RA", "-"),
+            "3PM": player_props.get("3PM", "-"),
+            "TOV": player_props.get("TOV", "-"),
+            "BLK": player_props.get("BLK", "-"),
+            "STL": player_props.get("STL", "-"),
+            "FGA": player_props.get("FGA", "-"),
+            "3PA": player_props.get("3PA", "-"),
+            "FANTASY SCORE": player_props.get("FPTS", "-"),
+        }
+        render_hud_table(pd.DataFrame([line_row]))
         else:
             st.info(f"No upcoming game lines are currently posted on the board for **{selected_fantasy_player}**.")
 
