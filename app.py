@@ -168,7 +168,8 @@ def go_to_stats():
 
 def go_to_backtest():
     st.session_state.active_page = "backtest"
-
+def go_to_fantasy():
+    st.session_state.active_page = "fantasy"
 def render_hud_table(df):
     header_html = "".join(
         f"<th style='padding:10px 12px; text-align:left; font-family:Orbitron,sans-serif; font-size:11px; "
@@ -498,7 +499,7 @@ def get_live_injuries_and_news():
     fetched_ts = datetime.datetime.now(ZoneInfo("America/New_York")).strftime("%I:%M %p ET")
     return injuries_by_team, news_items, fetched_ts
 
-
+get_espn_fantasy_projections
 # ==========================================
 # 2. SIDEBAR CONTROLS
 # ==========================================
@@ -1121,15 +1122,18 @@ if st.session_state.active_page == "stats":
     ])
     render_hud_table(hit_df)
 
-    # Bottom Navigation Bar (3 Pages)
+
+    # Bottom Navigation Bar (4 Pages)
     inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
-    b_col1, b_col2, b_col3 = st.columns(3)
+    b_col1, b_col2, b_col3, b_col4 = st.columns(4)
     with b_col1:
-        st.button("📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, disabled=True, key="p1_stats")
+        st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
     with b_col2:
-        st.button(f"📰 Live News & Injury Impact{inj_badge} ➔", on_click=go_to_news, use_container_width=True, type="secondary", key="p1_news")
+        st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
     with b_col3:
-        st.button("🎯 Backtesting & Calibration ➔", on_click=go_to_backtest, use_container_width=True, type="secondary", key="p1_bt")
+        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
+    with b_col4:
+        st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
 
 # ==========================================
 # PAGE 2: DEDICATED NEWS, INJURIES & IMPACT PAGE
@@ -1230,15 +1234,18 @@ elif st.session_state.active_page == "news":
         else:
             st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
 
-    # Bottom Navigation Bar (3 Pages)
-    b_col1, b_col2, b_col3 = st.columns(3)
+    #
+   # Bottom Navigation Bar (4 Pages)
+    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
+    b_col1, b_col2, b_col3, b_col4 = st.columns(4)
     with b_col1:
-        st.button("⬅️  📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, type="secondary", key="p2_stats")
+        st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
     with b_col2:
-        st.button("📰 Live News & Injury Impact", on_click=go_to_news, use_container_width=True, disabled=True, key="p2_news")
+        st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
     with b_col3:
-        st.button("🎯 Backtesting & Calibration ➔", on_click=go_to_backtest, use_container_width=True, type="secondary", key="p2_bt")
-
+        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
+    with b_col4:
+        st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4
 # ==========================================
 # PAGE 3: WALK-FORWARD BACKTESTING & CALIBRATION
 # ==========================================
@@ -1456,12 +1463,111 @@ elif st.session_state.active_page == "backtest":
             render_hud_table(log_df_saved)
             st.download_button("⬇️ Download CSV", log_df_saved.to_csv(index=False).encode("utf-8"), "nba_calibration_log.csv", "text/csv")
 
-    # Bottom Navigation Bar (3 Pages)
+    
+    # Bottom Navigation Bar (4 Pages)
     inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
-    b_col1, b_col2, b_col3 = st.columns(3)
+    b_col1, b_col2, b_col3, b_col4 = st.columns(4)
     with b_col1:
-        st.button("⬅️  📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, type="secondary", key="p3_stats")
+        st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
     with b_col2:
-        st.button(f"📰 Live News & Injury Impact{inj_badge} ➔", on_click=go_to_news, use_container_width=True, type="secondary", key="p3_news")
+        st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
     with b_col3:
-        st.button("🎯 Backtesting & Calibration", on_click=go_to_backtest, use_container_width=True, disabled=True, key="p3_bt")
+        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
+    with b_col4:
+        st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
+
+elif st.session_state.active_page == "fantasy":
+    st.button("⬅️  📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
+    st.markdown(
+        """
+        <div class='hud-panel' style='padding: 20px; border-left: 4px solid #f59e0b; margin-bottom: 18px;'>
+            <div style='font-family:Orbitron; font-size:20px; font-weight:800; color:#f8fafc;'>
+                🏆 FANTASY BASKETBALL PROJECTIONS & CONSENSUS SEARCH
+            </div>
+            <div style='color:#94a3b8; font-size:13px; margin-top:4px;'>
+                Search any active NBA player to compare live ESPN Fantasy projections, market consensus, and your Monte Carlo Engine outputs.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    espn_proj_map = get_espn_fantasy_projections(season_year=2027)
+    all_searchable_players = sorted(
+        list(set(reg_df["PLAYER_NAME"].dropna().unique()).union({v["Player"] for v in espn_proj_map.values()}))
+    )
+
+    if not all_searchable_players:
+        st.warning("No player data loaded yet. Check your Parquet data source or internet connection.")
+    else:
+        default_idx = all_searchable_players.index("Nikola Jokic") if "Nikola Jokic" in all_searchable_players else 0
+        search_col1, search_col2 = st.columns([2, 1])
+        with search_col1:
+            selected_fantasy_player = st.selectbox(
+                "🔍 Search Any NBA Player (Type Name to Filter)",
+                options=all_searchable_players,
+                index=default_idx,
+                key="fantasy_player_search_box",
+            )
+        with search_col2:
+            st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+            if st.button("🔄 Refresh ESPN Fantasy Feed", use_container_width=True):
+                get_espn_fantasy_projections.clear()
+                st.rerun()
+
+        p_key = selected_fantasy_player.strip().lower()
+        espn_data = espn_proj_map.get(p_key)
+
+        # Pull historical & Monte Carlo baseline from your loaded Parquet dataset
+        p_hist = hist_df[hist_df["PLAYER_NAME"].str.lower() == p_key].sort_values("GAME_DATE") if not hist_df.empty else pd.DataFrame()
+        p_reg = reg_df[reg_df["PLAYER_NAME"].str.lower() == p_key].sort_values("GAME_DATE") if not reg_df.empty else pd.DataFrame()
+
+        if espn_data:
+            st.markdown(f"### 📡 Live ESPN Fantasy Consensus — **{espn_data['Player']}**")
+            m1, m2, m3, m4, m5, m6 = st.columns(6)
+            m1.metric("ESPN FPTS", f"{espn_data['ESPN_FPTS']}")
+            m2.metric("Proj PTS", f"{espn_data['PTS']}")
+            m3.metric("Proj REB", f"{espn_data['REB']}")
+            m4.metric("Proj AST", f"{espn_data['AST']}")
+            m5.metric("Proj PRA", f"{espn_data['PRA']}")
+            m6.metric("Proj 3PM", f"{espn_data['FG3M']}")
+
+            st.markdown("#### Full Projected Box Score (ESPN Consensus)")
+            espn_table_df = pd.DataFrame([espn_data])[["Player", "MIN", "PTS", "REB", "AST", "PRA", "RA", "FG3M", "STL", "BLK", "TOV", "ESPN_FPTS"]]
+            render_hud_table(espn_table_df)
+        else:
+            st.info(f"Live ESPN Fantasy projection split is currently unavailable for **{selected_fantasy_player}** (outside top 600 rostered or off-season feed). Showing your local model & historical baseline below.")
+
+        if not p_reg.empty:
+            recent_10 = p_reg.tail(10)
+            season_avg_pts = round(p_reg["PTS"].mean(), 1)
+            season_avg_reb = round(p_reg["REB"].mean(), 1)
+            season_avg_ast = round(p_reg["AST"].mean(), 1)
+            season_avg_pra = round((p_reg["PTS"] + p_reg["REB"] + p_reg["AST"]).mean(), 1)
+            l10_pts = round(recent_10["PTS"].mean(), 1)
+            l10_reb = round(recent_10["REB"].mean(), 1)
+            l10_ast = round(recent_10["AST"].mean(), 1)
+            l10_pra = round((recent_10["PTS"] + recent_10["REB"] + recent_10["AST"]).mean(), 1)
+
+            st.markdown("### 📊 Local Dataset Baseline vs. ESPN Consensus")
+            comp_rows = [
+                {"Source": "Current Season Avg", "PTS": season_avg_pts, "REB": season_avg_reb, "AST": season_avg_ast, "PRA": season_avg_pra},
+                {"Source": "Last 10 Games Avg", "PTS": l10_pts, "REB": l10_reb, "AST": l10_ast, "PRA": l10_pra},
+            ]
+            if espn_data:
+                comp_rows.append(
+                    {"Source": "ESPN Fantasy Consensus", "PTS": espn_data["PTS"], "REB": espn_data["REB"], "AST": espn_data["AST"], "PRA": espn_data["PRA"]}
+                )
+            render_hud_table(pd.DataFrame(comp_rows))
+
+    # Bottom Navigation Bar (4 Pages)
+    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
+    b_col1, b_col2, b_col3, b_col4 = st.columns(4)
+    with b_col1:
+        st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
+    with b_col2:
+        st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
+    with b_col3:
+        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
+    with b_col4:
+        st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
