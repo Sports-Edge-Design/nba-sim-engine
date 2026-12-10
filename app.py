@@ -14,7 +14,7 @@ st.markdown(
     """
     <style>
     .block-container {
-        max-width: 1400px !important;
+        max-width: 1220px !important;
         width: 96% !important;
         margin: 0 auto !important;
         padding-top: 1.5rem !important;
@@ -677,7 +677,7 @@ if st.session_state.active_page == "stats":
         st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
 
     # ==========================================
-    # HISTORICAL PROP LOG & SUPPORTING STATS
+    # HISTORICAL PROP LOG & SUPPORTING STATS (5 METRIC COLUMNS + CANDLE BAR CHART)
     # ==========================================
     stat_col_map = dict(table_specs)
     target_col = stat_col_map[stat_category]
@@ -718,12 +718,14 @@ if st.session_state.active_page == "stats":
         hit_pct = (above_cnt / total_gp) * 100.0
         win_avg = float(np.mean(vals))
 
+        # 5 Metrics across the top (Hit Rate, Average, Overs/Unders, Avg Minutes, Avg USG%)
         m1, m2, m3, m4, m5 = st.columns(5)
         m1.metric(f"{chart_window} Hit Rate", f"{hit_pct:.1f}%", f"{above_cnt} of {total_gp} Games")
         m2.metric(f"{chart_window} Average", f"{win_avg:.1f}", f"{win_avg - benchmark_value:+.1f} vs Line")
         m3.metric("Overs / Unders", f"{above_cnt}W - {below_cnt}L", f"Pushes: {push_cnt}")
         m4.metric("Avg Minutes", f"{chart_df['MIN_NUM'].mean():.1f} min")
         m5.metric("Avg USG%", f"{chart_df['USG_PCT'].mean():.1f}%", f"{chart_df['USG_PCT'].mean() - szn_usg:+.1f}% vs Szn")
+
         colors = ["#4ade80" if v > benchmark_value else ("#94a3b8" if v == benchmark_value else "#f87171") for v in vals]
         x_labels = [
             f"{dt.strftime('%m/%d')}<br>vs {opp if pd.notna(opp) else ''}"
@@ -781,7 +783,7 @@ if st.session_state.active_page == "stats":
             template="plotly_dark",
             paper_bgcolor="#0e1117",
             plot_bgcolor="#0e1117",
-            height=700,
+            height=340,
             bargap=0.26,
             margin=dict(l=16, r=20, t=28, b=48),
             hovermode="closest",
@@ -807,9 +809,7 @@ if st.session_state.active_page == "stats":
             )
         )
 
-        _, chart_col, _ = st.columns([0.20, 0.60, 0.20])  # <-- [0.15, 0.70, 0.15] = 70% width centered
-        with chart_col:
-            st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
+        st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
 
         # Supporting Stats Strip right beneath the graph
         sup1, sup2, sup3, sup4 = st.columns(4)
@@ -838,14 +838,14 @@ if st.session_state.active_page == "stats":
     ])
     st.dataframe(hit_df, use_container_width=True, hide_index=True)
 
-    # Bottom Navigation Bar
+    # Bottom Navigation Bar (Grey Buttons)
     st.markdown("---")
     inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
     b_col1, b_col2 = st.columns(2)
     with b_col1:
         st.button("📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, disabled=True)
     with b_col2:
-        st.button(f"📰 Live News & Injury Impact{inj_badge} ➔", on_click=go_to_news, use_container_width=True, type="primary")
+        st.button(f"📰 Live News & Injury Impact{inj_badge} ➔", on_click=go_to_news, use_container_width=True, type="secondary")
 
 # ==========================================
 # PAGE 2: DEDICATED NEWS, INJURIES & IMPACT PAGE
@@ -869,6 +869,45 @@ elif st.session_state.active_page == "news":
     imp_col1, imp_col2 = st.columns([1.15, 1])
 
     with imp_col1:
+        st.markdown(f"### 🎯 {player_name} — Outcome & Matchup Breakdown")
+        
+        # Player Outcome & Simulation Summary Box
+        st.markdown(
+            f"""
+            <div style="background-color:#161b26; border:1px solid #2d3748; border-radius:10px; padding:16px; margin-bottom:14px;">
+                <div style="font-size:15px; font-weight:700; color:#f8fafc; margin-bottom:8px;">
+                    🎲 {stat_category} Projection vs {benchmark_value}: 
+                    <span style="color:#4ade80;">{proj_mean:.2f} Mean</span> (Med: {proj_med})
+                </div>
+                <div style="font-size:13px; color:#cbd5e1; line-height:1.6;">
+                    • <b>Sim Probabilities:</b> <span style="color:#4ade80;">{above_prob:.1f}% Over</span> / <span style="color:#f87171;">{below_prob:.1f}% Under</span> (25%–75% Range: <b>{int(p25_stat)}–{int(p75_stat)}</b>)<br>
+                    • <b>Role & Efficiency:</b> {projected_minutes:.1f} Proj Mins • {projected_usg:.1f}% Proj USG • {szn_ts:.1f}% TS% ({fg2_share:.0f}% 2PA / {fg3_share:.0f}% 3PA)<br>
+                    • <b>Matchup & Pace:</b> {expected_game_pace:.1f} Proj Pace • {implied_team_pts:.1f} Implied Team Pts • Back-to-Back: <b>{'Yes' if is_b2b else 'No'}</b><br>
+                    • <b>Opponent Defense ({o_clean}):</b> #{int(o_row['DEF_RANK'])} Def Rtg • #{int(o_row['REB_RANK'])} Reb • #{int(o_row['AST_RANK'])} Ast • #{int(o_row['FG3_RANK'])} 3PM<br>
+                    • <b>Positional DvP ({p_arch}):</b> PTS <b>{dvp_m['PTS']:.2f}x</b> | REB <b>{dvp_m['REB']:.2f}x</b> | AST <b>{dvp_m['AST']:.2f}x</b> | 3PM <b>{dvp_m['FG3M']:.2f}x</b>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+
+        # Quick Multi-Stat Projection Snapshot
+        snap_stats = ["Points", "Rebounds", "Assists", "PRA", "3-Pointers Made"]
+        snap_cols = st.columns(5)
+        for idx_s, s_name in enumerate(snap_stats):
+            s_arr = all_sims[s_name]
+            short_lbl = {"3-Pointers Made": "3PM", "Points": "PTS", "Rebounds": "REB", "Assists": "AST", "PRA": "PRA"}[s_name]
+            snap_cols[idx_s].metric(short_lbl, f"{np.mean(s_arr):.1f}", f"Med {int(np.median(s_arr))}")
+
+        # Live X (Twitter) Beat Reporter & Injury Feed Button
+        x_query = requests.utils.quote(f"{player_name} OR {p_team} NBA injury OR lineup")
+        st.link_button(
+            f"𝕏 Search Live X / Twitter Updates for {player_name} & {p_team} ↗",
+            url=f"https://x.com/search?q={x_query}&f=live",
+            use_container_width=True
+        )
+
+        st.markdown("---")
         st.markdown(f"### 🏥 {p_team} Injury Report & Impact on {player_name}")
         if impact_breakdown_rows:
             st.markdown("**Historical On/Off Impact Breakdown (When Teammate is OUT):**")
@@ -913,11 +952,10 @@ elif st.session_state.active_page == "news":
         else:
             st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
 
+    # Bottom Navigation Bar (Grey Buttons)
     st.markdown("---")
     b_col1, b_col2 = st.columns(2)
     with b_col1:
-        st.button("⬅️  📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, type="primary")
+        st.button("⬅️  📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, type="secondary")
     with b_col2:
         st.button("📰 Live News & Injury Impact", on_click=go_to_news, use_container_width=True, disabled=True)
-
-
