@@ -178,28 +178,30 @@ def norm_cdf(x):
     return (1.0 + math.erf(x / math.sqrt(2.0))) / 2.0
 
 def generate_research_projections(sim_results_df, dfs_props_map, min_prob=0.62):
-    """
-    Compares simulation projections against live lines to identify high-probability
-    outcomes and generate plain-text statistical evidence for model tracking.
-    """
     suggestions = []
+    if sim_results_df is None or sim_results_df.empty or not dfs_props_map:
+        return pd.DataFrame()
+
     tracked_stats = ["PTS", "REB", "AST", "PRA", "3PM"]
 
     for _, row in sim_results_df.iterrows():
-        player_name = row["PLAYER"]
-        p_key = player_name.lower().strip()
-        live_lines = dfs_props_map.get(p_key, {})
-
-        if not live_lines:
+        player_name = str(row.get("PLAYER", "")).strip()
+        p_key = player_name.lower()
+        if p_key not in dfs_props_map:
             continue
 
+        proj_mins = float(row.get("PROJ_MIN", 0.0))
+        # Filter out low-minute bench players (< 18 MPG) to avoid skewed UNDER lines
+        if proj_mins < 18.0:
+            continue
+
+        live_lines = dfs_props_map[p_key]
         for stat in tracked_stats:
             line_val = live_lines.get(stat)
             proj_mean = row.get(f"PROJ_{stat}")
-            proj_std = row.get(f"STD_{stat}", max(proj_mean * 0.22, 1.5)) if proj_mean else None
-            l10_rate = row.get(f"L10_{stat}_HIT_RATE", 0.50)
+            proj_std = row.get(f"STD_{stat}", max(proj_mean * 0.25, 1.5)) if proj_mean is not None else None
+            l15_over_rate = float(row.get(f"L15_{stat}_OVER_RATE", 0.50))
             opp_def_rank = row.get("OPP_DEF_RANK", 15)
-            proj_mins = row.get("PROJ_MIN", 32.0)
 
             if line_val is None or proj_mean is None or line_val == "-":
                 continue
@@ -207,58 +209,61 @@ def generate_research_projections(sim_results_df, dfs_props_map, min_prob=0.62):
             line_val = float(line_val)
             edge = proj_mean - line_val
 
-            # Filter out extreme goblin/demon lines: keep only standard lines near player's normal baseline
-            if abs(edge) > max(proj_mean * 0.35, 2.5) or abs(edge) > (max(float(proj_std or 1.0), 1.0) * 1.35):
+            # Keep only standard benchmark lines near the player's normal baseline
+            if abs(edge) > max(proj_mean * 0.30, 2.2) or abs(edge) > (max(float(proj_std or 1.0), 1.0) * 1.25):
                 continue
 
-            # Calibrated variance & probability cap (50% - 78.5%) for realistic projections
-            cal_std = max(float(proj_std or 1.0) * 1.25, 0.85)
+            # Blend parametric probability (60%) with actual empirical game-log hit rate (40%)
+            cal_std = max(float(proj_std or 1.0) * 1.30, 0.90)
             z_score = edge / cal_std
-            prob_over = min(max(norm_cdf(z_score), 0.215), 0.785)
+            param_over = norm_cdf(z_score)
+            blended_over = (0.60 * param_over) + (0.40 * l15_over_rate)
+
+            # Cap probabilities between 24.0% and 74.5% for realistic confidence
+            prob_over = min(max(blended_over, 0.24), 0.745)
             prob_under = 1.0 - prob_over
 
             if prob_over >= min_prob:
                 direction = "OVER"
                 hit_prob = prob_over
-                matchup_note = (
-                    f"favorable matchup against the #{opp_def_rank}-ranked defense"
-                    if opp_def_rank >= 18 else f"neutral/tough matchup (#{opp_def_rank} defense)"
-                )
-                evidence = (
-                    f"Model projects {player_name} for {proj_mean:.1f} {stat} across {proj_mins:.1f} projected minutes, "
-                    f"creating a +{edge:.1f} statistical edge over the {line_val} mark ({hit_prob*100:.1f}% model probability). "
-                    f"Supported by a {l10_rate*100:.0f}% hit rate over the last 10 games and a {matchup_note}."
-                )
+                emp_rate = l15_over_rate
+                edge_phrase = f"creating a +{abs(edge):.1f} statistical edge over the {line_val} mark"
             elif prob_under >= min_prob:
                 direction = "UNDER"
                 hit_prob = prob_under
-                matchup_note = (
-                    f"difficult matchup against the #{opp_def_rank}-ranked defense"
-                    if opp_def_rank <= 10 else f"standard defensive matchup (#{opp_def_rank} defense)"
-                )
-                evidence = (
-                    f"Model projects {player_name} for {proj_mean:.1f} {stat} in {proj_mins:.1f} projected minutes, "
-                    f"falling {abs(edge):.1f} below the {line_val} line ({hit_prob*100:.1f}% model probability). "
-                    f"Player has stayed under this mark in {(1-l10_rate)*100:.0f}% of the last 10 games facing a {matchup_note}."
-                )
+                emp_rate = 1.0 - l15_over_rate
+                edge_phrase = f"falling {abs(edge):.1f} below the {line_val} line"
             else:
                 continue
 
+            matchup_note = (
+                f"favorable matchup against the #{opp_def_rank}-ranked defense"
+                if opp_def_rank >= 18 else f"standard defensive matchup (#{opp_def_rank} defense)"
+            )
+            evidence = (
+                f"Model projects {player_name} for {proj_mean:.1f} {stat} in {proj_mins:.1f} avg minutes, "
+                f"{edge_phrase} ({hit_prob*100:.1f}% model probability). "
+                f"Player has hit this {direction.lower()} in {emp_rate*100:.0f}% of the last 15 games facing a {matchup_note}."
+            )
+
             suggestions.append({
                 "Player": player_name,
+                "Team": row.get("TEAM", "NBA"),
                 "Stat": stat,
                 "Line": line_val,
-                "Team": row.get("TEAM", "NBA"),
-                "Projected": round(proj_mean, 1),
+                "Projection": round(proj_mean, 1),
                 "Edge": round(edge, 1),
                 "Direction": direction,
                 "Model Prob": round(hit_prob * 100, 1),
-                "Evidence": evidence,
+                "L10 Hit Rate": round(emp_rate * 100, 0),
+                "Evidence": evidence
             })
 
+    if not suggestions:
+        return pd.DataFrame()
+
     df_out = pd.DataFrame(suggestions)
-    if not df_out.empty:
-        df_out = df_out.sort_values(by="Model Prob", ascending=False).reset_index(drop=True)
+    df_out = df_out.sort_values(by=["Model Prob", "Edge"], ascending=[False, False]).reset_index(drop=True)
     return df_out
 
 def render_page_5(sim_results_df, dfs_props_map):
@@ -2063,17 +2068,23 @@ elif st.session_state.active_page == "research":
     selected_lower = player_name.lower().strip() if "player_name" in locals() else ""
 
     # 1. Exact Monte Carlo simulation output for the currently selected sidebar player
+
     if selected_lower and "all_sims" in locals():
-        p_team = reg_df.loc[reg_df["athlete_display_name"] == player_name, "team_abbreviation"].iloc[-1] if ("team_abbreviation" in reg_df.columns and not reg_df[reg_df["athlete_display_name"] == player_name].empty) else "NBA"
-        sel_row = {"PLAYER": player_name, "TEAM": str(p_team)}
+        p_sub = reg_df[reg_df["athlete_display_name"] == player_name] if "athlete_display_name" in reg_df.columns else pd.DataFrame()
+        p_team = str(p_sub["team_abbreviation"].iloc[-1]) if ("team_abbreviation" in p_sub.columns and not p_sub.empty) else "NBA"
+        p_mins = round(float(pd.to_numeric(p_sub["MIN"], errors="coerce").tail(10).mean()), 1) if ("MIN" in p_sub.columns and not p_sub.empty) else 32.0
+        sel_row = {"PLAYER": player_name, "TEAM": p_team, "PROJ_MIN": p_mins}
+        p_lines = dfs_props_map.get(selected_lower, {})
         for full_lbl, code in stat_to_code.items():
             if full_lbl in all_sims:
-                sims = all_sims[full_lbl]
+                sims = np.array(all_sims[full_lbl], dtype=float)
                 sel_row[f"PROJ_{code}"] = round(float(np.mean(sims)), 2)
                 sel_row[f"STD_{code}"] = max(round(float(np.std(sims)), 2), 0.35)
+                if code in p_lines and p_lines[code] not in (None, "-"):
+                    sel_row[f"L15_{code}_OVER_RATE"] = round(float(np.mean(sims > float(p_lines[code]))), 3)
         slate_rows.append(sel_row)
 
-    # 2. Fast empirical slate scan across all other players on today's prop board
+    # 2. Recency-weighted empirical slate scan across all other players on today's prop board
     if not reg_df.empty and "athlete_display_name" in reg_df.columns and dfs_props_map:
         df_scan = reg_df.copy()
         df_scan["_p_key"] = df_scan["athlete_display_name"].astype(str).str.lower().str.strip()
@@ -2085,15 +2096,33 @@ elif st.session_state.active_page == "research":
             if p_key == selected_lower:
                 continue
             recent_df = p_df.tail(15)
+            avg_mins = float(pd.to_numeric(recent_df["MIN"], errors="coerce").dropna().mean()) if "MIN" in recent_df.columns else 0.0
+            if np.isnan(avg_mins) or avg_mins < 18.0:
+                continue
+
             t_val = str(p_df["team_abbreviation"].iloc[-1]) if "team_abbreviation" in p_df.columns else "NBA"
-            row = {"PLAYER": str(p_df["athlete_display_name"].iloc[-1]), "TEAM": t_val}
+            row = {
+                "PLAYER": str(p_df["athlete_display_name"].iloc[-1]),
+                "TEAM": t_val,
+                "PROJ_MIN": round(avg_mins, 1)
+            }
+            p_lines = dfs_props_map.get(p_key, {})
+
             for code, src_col in col_map.items():
                 if src_col in recent_df.columns:
                     vals = pd.to_numeric(recent_df[src_col], errors="coerce").dropna()
                     if not vals.empty:
-                        raw_std = float(vals.std(ddof=0)) if len(vals) > 1 else float(vals.mean() * 0.22)
-                        row[f"PROJ_{code}"] = round(float(vals.mean()), 2)
+                        l15_mean = float(vals.mean())
+                        l5_mean = float(vals.tail(5).mean())
+                        weighted_mean = (0.60 * l5_mean) + (0.40 * l15_mean)
+                        raw_std = float(vals.std(ddof=0)) if len(vals) > 1 else (l15_mean * 0.25)
+
+                        row[f"PROJ_{code}"] = round(weighted_mean, 2)
                         row[f"STD_{code}"] = max(round(raw_std, 2), 0.35)
+
+                        if code in p_lines and p_lines[code] not in (None, "-"):
+                            line_num = float(p_lines[code])
+                            row[f"L15_{code}_OVER_RATE"] = round(float((vals > line_num).mean()), 3)
             slate_rows.append(row)
 
     sim_results_df = pd.DataFrame(slate_rows)
