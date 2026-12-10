@@ -1624,69 +1624,7 @@ elif st.session_state.active_page == "fantasy":
                     comp_rows.append(
                         {"Source": "ESPN Fantasy Consensus", "PTS": espn_data["PTS"], "REB": espn_data["REB"], "AST": espn_data["AST"], "PRA": espn_data["PRA"]}
                     )
-                render_hud_table(pd.DataFrame(comp_rows))
 
-    if not all_searchable_players:
-        st.warning("No player data loaded yet. Check your Parquet data source or internet connection.")
-    else:
-        default_idx = all_searchable_players.index("Nikola Jokic") if "Nikola Jokic" in all_searchable_players else 0
-        search_col1, search_col2 = st.columns([2, 1])
-        with search_col1:
-            selected_fantasy_player = st.selectbox(
-                "🔍 Search Any NBA Player (Type Name to Filter)",
-                options=all_searchable_players,
-                index=default_idx,
-                key="fantasy_player_search_box",
-            )
-        with search_col2:
-            st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
-            if st.button("🔄 Refresh ESPN Fantasy Feed", use_container_width=True):
-                get_espn_fantasy_projections.clear()
-                st.rerun()
-
-        p_key = selected_fantasy_player.strip().lower()
-        espn_data = espn_proj_map.get(p_key)
-
-        # Pull historical & Monte Carlo baseline from your loaded Parquet dataset
-        p_hist = hist_df[hist_df["PLAYER_NAME"].str.lower() == p_key].sort_values("GAME_DATE") if not hist_df.empty else pd.DataFrame()
-        p_reg = reg_df[reg_df["PLAYER_NAME"].str.lower() == p_key].sort_values("GAME_DATE") if not reg_df.empty else pd.DataFrame()
-
-        if espn_data:
-            st.markdown(f"### 📡 Live ESPN Fantasy Consensus — **{espn_data['Player']}**")
-            m1, m2, m3, m4, m5, m6 = st.columns(6)
-            m1.metric("ESPN FPTS", f"{espn_data['ESPN_FPTS']}")
-            m2.metric("Proj PTS", f"{espn_data['PTS']}")
-            m3.metric("Proj REB", f"{espn_data['REB']}")
-            m4.metric("Proj AST", f"{espn_data['AST']}")
-            m5.metric("Proj PRA", f"{espn_data['PRA']}")
-            m6.metric("Proj 3PM", f"{espn_data['FG3M']}")
-
-            st.markdown("#### Full Projected Box Score (ESPN Consensus)")
-            espn_table_df = pd.DataFrame([espn_data])[["Player", "MIN", "PTS", "REB", "AST", "PRA", "RA", "FG3M", "STL", "BLK", "TOV", "ESPN_FPTS"]]
-            render_hud_table(espn_table_df)
-        else:
-            st.info(f"Live ESPN Fantasy projection split is currently unavailable for **{selected_fantasy_player}** (outside top 600 rostered or off-season feed). Showing your local model & historical baseline below.")
-
-        if not p_reg.empty:
-            recent_10 = p_reg.tail(10)
-            season_avg_pts = round(p_reg["PTS"].mean(), 1)
-            season_avg_reb = round(p_reg["REB"].mean(), 1)
-            season_avg_ast = round(p_reg["AST"].mean(), 1)
-            season_avg_pra = round((p_reg["PTS"] + p_reg["REB"] + p_reg["AST"]).mean(), 1)
-            l10_pts = round(recent_10["PTS"].mean(), 1)
-            l10_reb = round(recent_10["REB"].mean(), 1)
-            l10_ast = round(recent_10["AST"].mean(), 1)
-            l10_pra = round((recent_10["PTS"] + recent_10["REB"] + recent_10["AST"]).mean(), 1)
-
-            st.markdown("### 📊 Local Dataset Baseline vs. ESPN Consensus")
-            comp_rows = [
-                {"Source": "Current Season Avg", "PTS": season_avg_pts, "REB": season_avg_reb, "AST": season_avg_ast, "PRA": season_avg_pra},
-                {"Source": "Last 10 Games Avg", "PTS": l10_pts, "REB": l10_reb, "AST": l10_ast, "PRA": l10_pra},
-            ]
-            if espn_data:
-                comp_rows.append(
-                    {"Source": "ESPN Fantasy Consensus", "PTS": espn_data["PTS"], "REB": espn_data["REB"], "AST": espn_data["AST"], "PRA": espn_data["PRA"]}
-                )
             render_hud_table(pd.DataFrame(comp_rows))
 
     # Bottom Navigation Bar (4 Pages)
