@@ -766,9 +766,55 @@ stat_options = [
     "3-Pointers Made", "Turnovers", "Blocks", "Steals",
     "FG Attempted", "3PT Attempted", "Fantasy Score",
 ]
-stat_category = st.sidebar.selectbox("Stat Category", stat_options, index=3)
-benchmark_value = st.sidebar.number_input("Benchmark Line", min_value=0.5, max_value=80.0, value=27.5, step=0.5)
-chart_window = st.sidebar.selectbox("Game Log Window (L5–Season)", ["L5", "L10", "L20", "2026-27 Season", "H2H vs Opp"], index=1)
+# Auto-populate Benchmark Line from selected player's season average
+_stat_col_map = {
+    "Points": "PTS",
+    "Rebounds": "REB",
+    "Assists": "AST",
+    "3-Pointers Made": "FG3M",
+    "Turnovers": "TOV",
+    "Blocks": "BLK",
+    "Steals": "STL",
+    "FG Made": "FGM",
+    "FG Attempted": "FGA",
+    "3PT Attempted": "FG3A",
+}
+
+_p_rows = reg_df[reg_df["athlete_display_name"] == player_name]
+if not _p_rows.empty:
+    if stat_category in _stat_col_map and _stat_col_map[stat_category] in _p_rows.columns:
+        _raw_avg = float(_p_rows[_stat_col_map[stat_category]].mean())
+    elif stat_category == "PRA":
+        _raw_avg = float((_p_rows["PTS"] + _p_rows["REB"] + _p_rows["AST"]).mean())
+    elif stat_category == "Reb + Ast":
+        _raw_avg = float((_p_rows["REB"] + _p_rows["AST"]).mean())
+    elif stat_category == "Pts + Reb":
+        _raw_avg = float((_p_rows["PTS"] + _p_rows["REB"]).mean())
+    elif stat_category == "Pts + Ast":
+        _raw_avg = float((_p_rows["PTS"] + _p_rows["AST"]).mean())
+    elif stat_category == "Fantasy Score":
+        _raw_avg = float((
+            _p_rows["PTS"]
+            + 1.2 * _p_rows["REB"]
+            + 1.5 * _p_rows["AST"]
+            + 3.0 * _p_rows["STL"]
+            + 3.0 * _p_rows["BLK"]
+            - 1.0 * _p_rows["TOV"]
+        ).mean())
+    else:
+        _raw_avg = 10.0
+    _auto_line = max(0.5, min(150.0, round(_raw_avg * 2) / 2))
+else:
+    _auto_line = 10.0
+
+benchmark_value = st.sidebar.number_input(
+    "Benchmark Line (Auto-Synced to Avg)",
+    min_value=0.5,
+    max_value=150.0,
+    value=float(_auto_line),
+    step=0.5,
+    key=f"bench_{player_name}_{stat_category}"
+)
 
 p_team = reg_df[reg_df["athlete_display_name"] == player_name]["team_abbreviation"].iloc[-1]
 teammates = sorted(reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] != player_name)]["athlete_display_name"].unique())
