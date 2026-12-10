@@ -11,7 +11,7 @@ from scipy.stats import norm, nbinom
 st.set_page_config(page_title="NBA Monte Carlo Engine", page_icon="🏀", layout="wide")
 
 # ==========================================
-# 0. STYLING + CIRCULAR BOTTOM ICON DOCK
+# 0. STYLING + WIDE CIRCULAR BOTTOM DOCK
 # ==========================================
 st.markdown(
     """
@@ -21,36 +21,39 @@ st.markdown(
         width: 96% !important;
         margin: 0 auto !important;
         padding-top: 1.5rem !important;
-        padding-bottom: 6.5rem !important;
+        padding-bottom: 6rem !important;
     }
     div[data-testid="stMetricValue"] {
         font-size: 1.5rem !important;
     }
 
-    /* Bottom circular icon dock */
+    /* Bottom dock attached closer to bottom edge with wide icon spacing */
     .st-key-nav_dock {
         position: fixed !important;
-        bottom: 18px !important;
+        bottom: 6px !important;
         left: 50% !important;
         transform: translateX(-50%) !important;
         z-index: 999 !important;
-        background: rgba(15, 23, 42, 0.92) !important;
+        background: rgba(15, 23, 42, 0.94) !important;
         border: 1px solid #334155 !important;
         border-radius: 999px !important;
-        padding: 8px 14px !important;
+        padding: 8px 34px !important;
         backdrop-filter: blur(10px);
-        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
-        width: auto !important;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+        width: min(520px, 94vw) !important;
     }
     .st-key-nav_dock [data-testid="stHorizontalBlock"] {
-        gap: 12px !important;
+        gap: 24px !important;
         align-items: center !important;
-        justify-content: center !important;
+        justify-content: space-between !important;
     }
     .st-key-nav_dock [data-testid="column"] {
         width: auto !important;
-        flex: 0 0 auto !important;
+        flex: 1 1 0 !important;
         min-width: 0 !important;
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: center !important;
     }
 
     /* Circular icon buttons */
@@ -100,8 +103,9 @@ st.markdown(
         text-align: center;
         font-size: 0.72rem;
         color: #94a3b8;
-        margin-top: 4px;
+        margin-top: 3px;
         letter-spacing: 0.02em;
+        white-space: nowrap;
     }
     </style>
     """,
@@ -866,7 +870,7 @@ if st.session_state.active_page == "stats":
         )
         st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
 
-    # Historical Prop Log
+    # Historical Prop Log (5 metrics across row, Usage Rate on far right next to Avg Minutes)
     st.markdown(f"### 🎯 Historical Prop Log — {chart_window} ({stat_category} vs {benchmark_value})")
     if chart_window == "L5":
         log_df = p_hist.tail(5)
@@ -887,12 +891,14 @@ if st.session_state.active_page == "stats":
         hit_rate = (hits / max(hits + misses, 1)) * 100.0
         avg_val = float(np.mean(vals))
         avg_min = float(log_df["MIN_NUM"].mean())
+        avg_usg = float(log_df["USG_PCT"].mean())
 
-        k1, k2, k3, k4 = st.columns(4)
+        k1, k2, k3, k4, k5 = st.columns(5)
         k1.metric("Hit Rate", f"{hit_rate:.1f}%", f"{hits} of {len(vals)} Games")
         k2.metric("Window Average", f"{avg_val:.1f}", f"{avg_val - benchmark_value:+.1f} vs Line")
         k3.metric("Overs / Unders", f"{hits}W - {misses}L", f"Pushes: {pushes}")
-        k4.metric("Avg Minutes", f"{avg_min:.1f} min", f"USG: {log_df['USG_PCT'].mean():.1f}%")
+        k4.metric("Avg Minutes", f"{avg_min:.1f} min", f"Proj: {projected_minutes:.1f}")
+        k5.metric("Usage Rate", f"{avg_usg:.1f}%", f"Proj: {projected_usg:.1f}%")
 
         labels = [
             f"{pd.Timestamp(dt).strftime('%m/%d')}\nvs {opp}"
@@ -922,8 +928,8 @@ if st.session_state.active_page == "stats":
             template="plotly_dark",
             paper_bgcolor="#0e1117",
             plot_bgcolor="#0e1117",
-            height=360,
-            margin=dict(l=20, r=20, t=30, b=30),
+            height=460,
+            margin=dict(l=20, r=20, t=35, b=35),
             yaxis_title=stat_category,
             hovermode="closest",
             dragmode=False,
@@ -934,68 +940,44 @@ if st.session_state.active_page == "stats":
         st.info("No historical games match the selected window yet.")
 
 # ==========================================
-# PAGE 2: NEWS, INJURIES & COMMUNITIES
+# PAGE 2: X PROJECTIONS & PROP LINES ONLY
 # ==========================================
 elif st.session_state.active_page == "news":
-    st.markdown(f"### 📰 Live News, Injury Impact & Communities — {player_name}")
+    st.markdown(f"### 𝕏 Projections & Prop Lines — {player_name} ({p_team} vs {o_clean})")
+    st.caption(
+        "Focused X searches strictly for how the player will project/play in rotation & usage alongside prop lines."
+    )
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Projected Minutes", f"{projected_minutes:.1f} min", f"{combined_min_delta + restriction_min_adj:+.1f} min impact")
-    m2.metric("Projected USG%", f"{projected_usg:.1f}%", f"{combined_usg_delta:+.1f}% from OUTs")
-    m3.metric("Active OUT Teammates", f"{len(injured_teammates)}", p_team)
-    opp_inj = injuries_map.get(o_clean, [])
-    m4.metric("Opponent Listed Injuries", f"{len(opp_inj)}", o_clean)
+    q_play = quote_plus(f'"{player_name}" (minutes OR rotation OR usage OR starting OR projection) {p_team}')
+    q_props = quote_plus(f'"{player_name}" (prop OR props OR over OR under OR line) ({stat_category} OR PRA OR PTS OR REB OR AST)')
+    q_matchup_props = quote_plus(f'"{player_name}" "{o_clean}" (prop OR props OR projection OR line)')
 
-    col_inj, col_news = st.columns([1, 1.2])
+    x1, x2, x3 = st.columns(3)
+    with x1:
+        st.link_button(
+            "𝕏 How He Will Play (Role & Usage)",
+            f"https://x.com/search?q={q_play}&src=typed_query&f=live",
+            use_container_width=True,
+        )
+    with x2:
+        st.link_button(
+            f"𝕏 {stat_category} Prop Lines",
+            f"https://x.com/search?q={q_props}&src=typed_query&f=live",
+            use_container_width=True,
+        )
+    with x3:
+        st.link_button(
+            f"𝕏 vs {o_clean} Props & Projections",
+            f"https://x.com/search?q={q_matchup_props}&src=typed_query&f=live",
+            use_container_width=True,
+        )
 
-    with col_inj:
-        st.markdown(f"#### 🏥 {p_team} Injury Report")
-        if team_injuries:
-            for item in team_injuries:
-                st.write(
-                    f"**{item['name']}** — `{item['status']}`"
-                    + (f" ({item['comment']})" if item["comment"] else "")
-                )
-        else:
-            st.info(f"No players currently listed on {p_team}'s official ESPN injury report.")
-
-        if impact_breakdown_rows:
-            st.markdown("#### 🔄 Teammate On/Off Rotation Impact")
-            st.dataframe(pd.DataFrame(impact_breakdown_rows), use_container_width=True, hide_index=True)
-
-    with col_news:
-        st.markdown(f"#### 📢 Latest Headlines ({player_name}, {p_team}, {o_clean})")
-        relevant_news = [
-            n
-            for n in live_news
-            if (player_name in n["tags"])
-            or (p_team in n["tags"])
-            or (o_clean in n["tags"])
-            or (player_name.lower() in f"{n['headline']} {n['description']}".lower())
-        ]
-        display_news = relevant_news[:8] if relevant_news else live_news[:6]
-        for art in display_news:
-            st.markdown(f"**{art['headline']}**")
-            if art["description"]:
-                st.caption(art["description"])
-            st.divider()
-
-    st.markdown("#### 🌐 Communities Across Social Platforms")
-    st.caption("Quick external search hubs for discussion, lineup notes, and film breakdowns (opens in a new tab).")
-
-    q_player = quote_plus(f"{player_name} NBA")
-    q_team = quote_plus(f"{p_team} NBA injury lineup")
-    q_reddit_nba = quote_plus(f"{player_name} {p_team}")
-
-    c_soc1, c_soc2, c_soc3, c_soc4 = st.columns(4)
-    with c_soc1:
-        st.link_button("r/nba Discussion", f"https://www.reddit.com/r/nba/search/?q={q_reddit_nba}&sort=new", use_container_width=True)
-    with c_soc2:
-        st.link_button(f"{p_team} Reddit Hub", f"https://www.reddit.com/search/?q={q_team}&sort=new", use_container_width=True)
-    with c_soc3:
-        st.link_button("X / Twitter Live Feed", f"https://x.com/search?q={q_player}&src=typed_query&f=live", use_container_width=True)
-    with c_soc4:
-        st.link_button("YouTube Film & Pods", f"https://www.youtube.com/results?search_query={q_player}", use_container_width=True)
+    st.markdown("#### 🎯 Current Model Reference")
+    r1, r2, r3, r4 = st.columns(4)
+    r1.metric(f"Proj {stat_category}", f"{proj_mean:.2f}", f"Line: {benchmark_value}")
+    r2.metric("Sim Over %", f"{above_prob:.1f}%", f"Under: {below_prob:.1f}%")
+    r3.metric("Proj Minutes", f"{projected_minutes:.1f}", f"{combined_min_delta + restriction_min_adj:+.1f} adj")
+    r4.metric("Proj USG%", f"{projected_usg:.1f}%", f"{combined_usg_delta:+.1f}% adj")
 
 # ==========================================
 # PAGE 3: WALK-FORWARD BACKTESTING
@@ -1020,7 +1002,6 @@ else:
         exp_r = float(prior_rate.ewm(span=12, adjust=False).mean().iloc[-1])
         exp_val = exp_m * exp_r
 
-        # Smooth probability estimate around benchmark_value
         sd_est = max(float(prior[target_col].tail(15).std()), 1.2)
         p_over = float(1.0 - norm.cdf((benchmark_value + 0.5 - exp_val) / sd_est))
         actual_val = float(curr[target_col])
@@ -1052,7 +1033,6 @@ else:
         b3.metric("Mean Abs Error", f"{mae:.2f}", stat_category)
         b4.metric("Avg Brier Score", f"{avg_brier:.4f}", "Lower is better (<0.25)")
 
-        # Calibration buckets
         bt_res_df["Prob Bucket"] = pd.cut(
             bt_res_df["P(Over)"],
             bins=[0, 45, 55, 65, 100],
@@ -1080,7 +1060,7 @@ else:
         st.info("Not enough prior games for this player to run a walk-forward backtest yet.")
 
 # ==========================================
-# FIXED CIRCULAR BOTTOM NAVIGATION DOCK
+# WIDE CIRCULAR BOTTOM NAVIGATION DOCK
 # ==========================================
 with st.container(key="nav_dock"):
     n1, n2, n3 = st.columns(3)
@@ -1097,13 +1077,13 @@ with st.container(key="nav_dock"):
 
     with n2:
         st.button(
-            "🌐",
+            "𝕏",
             key="nav_news",
-            help="News, Injuries & Communities",
+            help="X Projections & Prop Lines",
             on_click=set_page,
             args=("news",),
         )
-        st.markdown('<div class="nav-caption">News & Social</div>', unsafe_allow_html=True)
+        st.markdown('<div class="nav-caption">X Props</div>', unsafe_allow_html=True)
 
     with n3:
         st.button(
@@ -1115,7 +1095,6 @@ with st.container(key="nav_dock"):
         )
         st.markdown('<div class="nav-caption">Backtest</div>', unsafe_allow_html=True)
 
-# Highlight the active circular icon button via CSS class injection
 active_key = f"nav_{st.session_state.active_page}"
 st.markdown(
     f"""
