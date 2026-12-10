@@ -9,10 +9,27 @@ from scipy.stats import norm, nbinom
 
 st.set_page_config(page_title="NBA Monte Carlo Engine", page_icon="🏀", layout="wide")
 
-# Balanced full-width laptop & mobile responsive styling
+# ==========================================
+# FUTURISTIC CYBER-HUD VISUAL THEME (CSS)
+# ==========================================
 st.markdown(
     """
     <style>
+    @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800&family=Inter:wght@400;500;600;700&display=swap');
+
+    /* Main App Canvas with Subtle Cyber Grid & Radial Glow */
+    .stApp {
+        background-color: #060913 !important;
+        background-image: 
+            radial-gradient(circle at 15% 15%, rgba(56, 189, 248, 0.08) 0%, transparent 45%),
+            radial-gradient(circle at 85% 25%, rgba(16, 185, 129, 0.07) 0%, transparent 45%),
+            linear-gradient(rgba(56, 189, 248, 0.03) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(56, 189, 248, 0.03) 1px, transparent 1px) !important;
+        background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px !important;
+        color: #e2e8f0 !important;
+        font-family: 'Inter', sans-serif !important;
+    }
+
     .block-container {
         max-width: 1220px !important;
         width: 96% !important;
@@ -20,8 +37,98 @@ st.markdown(
         padding-top: 1.5rem !important;
         padding-bottom: 3rem !important;
     }
+
+    /* Futuristic Display Headings */
+    h1 {
+        font-family: 'Orbitron', sans-serif !important;
+        letter-spacing: 0.04em !important;
+        background: linear-gradient(90deg, #38bdf8, #34d399, #818cf8);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        font-weight: 800 !important;
+        text-shadow: 0 0 24px rgba(56, 189, 248, 0.25);
+    }
+
+    h2, h3 {
+        font-family: 'Orbitron', sans-serif !important;
+        letter-spacing: 0.03em !important;
+        color: #f8fafc !important;
+        font-weight: 700 !important;
+    }
+
+    /* Glassmorphic Neon KPI Metric Cards */
+    div[data-testid="stMetric"] {
+        background: linear-gradient(145deg, rgba(15, 23, 42, 0.85), rgba(9, 13, 26, 0.92)) !important;
+        border: 1px solid rgba(56, 189, 248, 0.28) !important;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45), inset 0 0 12px rgba(56, 189, 248, 0.05) !important;
+        border-radius: 12px !important;
+        padding: 12px 14px !important;
+        backdrop-filter: blur(8px) !important;
+        transition: border-color 0.2s ease, transform 0.2s ease !important;
+    }
+
+    div[data-testid="stMetric"]:hover {
+        border-color: rgba(56, 189, 248, 0.65) !important;
+        transform: translateY(-1px) !important;
+    }
+
+    div[data-testid="stMetricLabel"] {
+        color: #94a3b8 !important;
+        font-size: 0.78rem !important;
+        text-transform: uppercase !important;
+        letter-spacing: 0.06em !important;
+    }
+
     div[data-testid="stMetricValue"] {
-        font-size: 1.5rem !important;
+        font-family: 'Orbitron', sans-serif !important;
+        font-size: 1.45rem !important;
+        color: #f8fafc !important;
+        text-shadow: 0 0 12px rgba(56, 189, 248, 0.35) !important;
+    }
+
+    /* Sidebar Futuristic Panel */
+    section[data-testid="stSidebar"] {
+        background-color: #080c18 !important;
+        border-right: 1px solid rgba(56, 189, 248, 0.2) !important;
+    }
+
+    /* Sleek Glass Alerts / Banners */
+    div[data-testid="stAlert"] {
+        background: rgba(15, 23, 42, 0.8) !important;
+        border: 1px solid rgba(56, 189, 248, 0.35) !important;
+        border-radius: 10px !important;
+        backdrop-filter: blur(6px) !important;
+    }
+
+    /* Futuristic DataFrames */
+    div[data-testid="stDataFrame"] {
+        border: 1px solid rgba(56, 189, 248, 0.22) !important;
+        border-radius: 10px !important;
+        overflow: hidden !important;
+        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4) !important;
+    }
+
+    /* Futuristic Navigation Buttons */
+    div.stButton > button {
+        background: linear-gradient(135deg, rgba(15, 23, 42, 0.9), rgba(30, 41, 59, 0.85)) !important;
+        border: 1px solid rgba(56, 189, 248, 0.35) !important;
+        color: #e2e8f0 !important;
+        border-radius: 10px !important;
+        font-weight: 600 !important;
+        letter-spacing: 0.03em !important;
+        box-shadow: 0 0 14px rgba(56, 189, 248, 0.12) !important;
+        transition: all 0.2s ease !important;
+    }
+
+    div.stButton > button:hover:not(:disabled) {
+        border-color: #38bdf8 !important;
+        color: #ffffff !important;
+        box-shadow: 0 0 18px rgba(56, 189, 248, 0.35) !important;
+    }
+
+    div.stButton > button:disabled {
+        opacity: 0.45 !important;
+        border-color: rgba(148, 163, 184, 0.2) !important;
     }
     </style>
     """,
@@ -542,8 +649,8 @@ above_prob = float(np.mean(p_sims > benchmark_value) * 100.0)
 below_prob = float(np.mean(p_sims < benchmark_value) * 100.0)
 push_prob = float(np.mean(p_sims == benchmark_value) * 100.0)
 
-# Header
-st.title("🏀 NBA Monte Carlo Player Simulation Engine")
+# Futuristic HUD Header
+st.title("🏀 NBA MONTE CARLO ENGINE")
 matchup_display = game_info["matchup"] if override_opponent == "AUTO" else f"{p_team} vs {o_clean} (Override)"
 date_display = game_info["date_label"] if override_opponent == "AUTO" else f"Manual Matchup ({game_info['date_label']})"
 
@@ -551,7 +658,7 @@ st.subheader(f"{player_name} ({p_team} | {p_arch}, {loc_str}) vs {o_clean}")
 st.info(f"📅 **Next Scheduled Game:** {matchup_display}  |  🕒 **{date_display}**  |  Spread: **{expected_margin:+.1f}**  |  Total: **{expected_total:.1f}**")
 
 # ==========================================
-# PAGE 1: FULL STATS, MONTE CARLO & NORMAL CANDLE CHART
+# PAGE 1: FULL STATS, MONTE CARLO & CANDLE CHART
 # ==========================================
 if st.session_state.active_page == "stats":
     if restriction_flag:
@@ -628,14 +735,14 @@ if st.session_state.active_page == "stats":
         sim_vals, sim_counts = np.unique(p_sims.astype(int), return_counts=True)
         sim_probs = (sim_counts / N_SIMS) * 100.0
         over_cum = [float(np.mean(p_sims > v) * 100.0) for v in sim_vals]
-        sim_colors = ["#4ade80" if v > benchmark_value else "#38bdf8" for v in sim_vals]
+        sim_colors = ["#10b981" if v > benchmark_value else "#38bdf8" for v in sim_vals]
 
         fig_sim = go.Figure()
         fig_sim.add_trace(go.Bar(
             x=sim_vals,
             y=sim_probs,
             marker_color=sim_colors,
-            marker_line=dict(color="#0f172a", width=1),
+            marker_line=dict(color="#060913", width=1),
             customdata=over_cum,
             hovertemplate=(
                 f"<b>{stat_category}: %{{x}}</b><br>"
@@ -646,38 +753,40 @@ if st.session_state.active_page == "stats":
         fig_sim.add_vline(
             x=benchmark_value,
             line_dash="dash",
-            line_color="#f87171",
+            line_color="#fb7185",
             line_width=2,
             annotation_text=f"Line: {benchmark_value}",
             annotation_position="top right",
-            annotation_font_color="#f87171"
+            annotation_font_color="#fb7185"
         )
         fig_sim.add_vline(
             x=proj_mean,
             line_dash="solid",
-            line_color="#4ade80",
+            line_color="#34d399",
             line_width=2,
             annotation_text=f"Mean: {proj_mean:.1f}",
             annotation_position="top left",
-            annotation_font_color="#4ade80"
+            annotation_font_color="#34d399"
         )
         fig_sim.update_layout(
             template="plotly_dark",
-            paper_bgcolor="#0e1117",
-            plot_bgcolor="#0e1117",
+            paper_bgcolor="rgba(10, 15, 30, 0.85)",
+            plot_bgcolor="rgba(10, 15, 30, 0.85)",
             height=415,
             margin=dict(l=20, r=20, t=35, b=30),
             xaxis_title=stat_category,
             yaxis_title="Probability (%)",
             hovermode="closest",
             dragmode=False,
-            hoverlabel=dict(bgcolor="#1e293b", bordercolor="#475569", font=dict(color="#f8fafc", size=11)),
-            showlegend=False
+            hoverlabel=dict(bgcolor="#0f172a", bordercolor="#38bdf8", font=dict(color="#f8fafc", size=11)),
+            showlegend=False,
+            xaxis=dict(gridcolor="rgba(56, 189, 248, 0.08)"),
+            yaxis=dict(gridcolor="rgba(56, 189, 248, 0.08)")
         )
         st.plotly_chart(fig_sim, use_container_width=True, config={"displayModeBar": False})
 
     # ==========================================
-    # HISTORICAL PROP LOG & SUPPORTING STATS (NORMAL CENTERED CANDLE BOX)
+    # HISTORICAL PROP LOG (5 TOP METRICS + NORMAL CANDLE CHART, NO EXTRA 4 STATLINES)
     # ==========================================
     stat_col_map = dict(table_specs)
     target_col = stat_col_map[stat_category]
@@ -726,7 +835,7 @@ if st.session_state.active_page == "stats":
         m4.metric("Avg Minutes", f"{chart_df['MIN_NUM'].mean():.1f} min")
         m5.metric("Avg USG%", f"{chart_df['USG_PCT'].mean():.1f}%", f"{chart_df['USG_PCT'].mean() - szn_usg:+.1f}% vs Szn")
 
-        colors = ["#4ade80" if v > benchmark_value else ("#94a3b8" if v == benchmark_value else "#f87171") for v in vals]
+        colors = ["#10b981" if v > benchmark_value else ("#94a3b8" if v == benchmark_value else "#fb7185") for v in vals]
         x_labels = [
             f"{dt.strftime('%m/%d')}<br>vs {opp if pd.notna(opp) else ''}"
             for dt, opp in zip(chart_df["GAME_DT"], chart_df["DERIVED_OPP"])
@@ -761,27 +870,28 @@ if st.session_state.active_page == "stats":
         fig_bar.add_hline(
             y=benchmark_value,
             line_dash="dash",
-            line_color="#cbd5e1",
-            line_width=1.5,
+            line_color="#38bdf8",
+            line_width=1.8,
             annotation_text=f"<b>Line: {benchmark_value}</b>",
             annotation_position="top right",
             annotation_font=dict(color="#f8fafc", size=10),
-            annotation_bgcolor="rgba(15, 23, 42, 0.85)",
-            annotation_borderpad=2
+            annotation_bgcolor="rgba(15, 23, 42, 0.9)",
+            annotation_bordercolor="#38bdf8",
+            annotation_borderpad=3
         )
 
         fig_bar.update_layout(
             template="plotly_dark",
-            paper_bgcolor="#0e1117",
-            plot_bgcolor="#0e1117",
+            paper_bgcolor="rgba(10, 15, 30, 0.85)",
+            plot_bgcolor="rgba(10, 15, 30, 0.85)",
             height=450,
             bargap=0.22,
             margin=dict(l=24, r=24, t=28, b=48),
             hovermode="closest",
             dragmode=False,
             hoverlabel=dict(
-                bgcolor="#1e293b",
-                bordercolor="#475569",
+                bgcolor="#0f172a",
+                bordercolor="#38bdf8",
                 font=dict(color="#f8fafc", size=11)
             ),
             showlegend=False,
@@ -793,24 +903,17 @@ if st.session_state.active_page == "stats":
             ),
             yaxis=dict(
                 range=[0, y_ceiling],
-                gridcolor="rgba(255,255,255,0.06)",
-                zerolinecolor="rgba(255,255,255,0.12)",
+                gridcolor="rgba(56, 189, 248, 0.08)",
+                zerolinecolor="rgba(56, 189, 248, 0.2)",
                 showspikes=False,
                 tickfont=dict(color="#94a3b8", size=10)
             )
         )
 
-        # Centered compact box matching your normal graph proportions
+        # Centered compact box matching normal graph proportions
         _, chart_col, _ = st.columns([0.18, 0.64, 0.18])
         with chart_col:
             st.plotly_chart(fig_bar, use_container_width=True, config={"displayModeBar": False})
-
-        # Supporting Stats Strip right beneath the graph
-        sup1, sup2, sup3, sup4 = st.columns(4)
-        sup1.metric(f"{chart_window} Mins", f"{chart_df['MIN_NUM'].mean():.1f}")
-        sup2.metric(f"{chart_window} USG%", f"{chart_df['USG_PCT'].mean():.1f}%")
-        sup3.metric(f"{chart_window} FG", f"{chart_df['FGM'].mean():.1f} / {chart_df['FGA'].mean():.1f}")
-        sup4.metric(f"{chart_window} 3PT", f"{chart_df['FG3M'].mean():.1f} / {chart_df['FG3A'].mean():.1f}")
     else:
         st.info(f"No games found for {player_name} in window '{chart_window}'.")
 
@@ -832,8 +935,7 @@ if st.session_state.active_page == "stats":
     ])
     st.dataframe(hit_df, use_container_width=True, hide_index=True)
 
-    # Bottom Navigation Bar (Grey Buttons)
-   # Bottom Navigation Bar (Grey Buttons)
+    # Bottom Navigation Bar (No Divider Line)
     inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
     b_col1, b_col2 = st.columns(2)
     with b_col1:
@@ -859,22 +961,21 @@ elif st.session_state.active_page == "news":
     k3.metric("Active OUT Teammates", f"{len(injured_teammates)}")
     k4.metric("Opponent Listed Injuries", f"{len(injuries_map.get(o_clean, []))}")
 
-    st.markdown("---")
     imp_col1, imp_col2 = st.columns([1.15, 1])
 
     with imp_col1:
         st.markdown(f"### 🎯 {player_name} — Outcome & Matchup Breakdown")
         
-        # Player Outcome & Simulation Summary Box
+        # Player Outcome & Simulation Summary Card
         st.markdown(
             f"""
-            <div style="background-color:#161b26; border:1px solid #2d3748; border-radius:10px; padding:16px; margin-bottom:14px;">
+            <div style="background:linear-gradient(145deg, rgba(15, 23, 42, 0.9), rgba(9, 13, 26, 0.95)); border:1px solid rgba(56, 189, 248, 0.35); box-shadow:0 4px 20px rgba(0,0,0,0.45); border-radius:12px; padding:16px; margin-bottom:14px;">
                 <div style="font-size:15px; font-weight:700; color:#f8fafc; margin-bottom:8px;">
                     🎲 {stat_category} Projection vs {benchmark_value}: 
-                    <span style="color:#4ade80;">{proj_mean:.2f} Mean</span> (Med: {proj_med})
+                    <span style="color:#34d399;">{proj_mean:.2f} Mean</span> (Med: {proj_med})
                 </div>
-                <div style="font-size:13px; color:#cbd5e1; line-height:1.6;">
-                    • <b>Sim Probabilities:</b> <span style="color:#4ade80;">{above_prob:.1f}% Over</span> / <span style="color:#f87171;">{below_prob:.1f}% Under</span> (25%–75% Range: <b>{int(p25_stat)}–{int(p75_stat)}</b>)<br>
+                <div style="font-size:13px; color:#cbd5e1; line-height:1.65;">
+                    • <b>Sim Probabilities:</b> <span style="color:#34d399;">{above_prob:.1f}% Over</span> / <span style="color:#fb7185;">{below_prob:.1f}% Under</span> (25%–75% Range: <b>{int(p25_stat)}–{int(p75_stat)}</b>)<br>
                     • <b>Role & Efficiency:</b> {projected_minutes:.1f} Proj Mins • {projected_usg:.1f}% Proj USG • {szn_ts:.1f}% TS% ({fg2_share:.0f}% 2PA / {fg3_share:.0f}% 3PA)<br>
                     • <b>Matchup & Pace:</b> {expected_game_pace:.1f} Proj Pace • {implied_team_pts:.1f} Implied Team Pts • Back-to-Back: <b>{'Yes' if is_b2b else 'No'}</b><br>
                     • <b>Opponent Defense ({o_clean}):</b> #{int(o_row['DEF_RANK'])} Def Rtg • #{int(o_row['REB_RANK'])} Reb • #{int(o_row['AST_RANK'])} Ast • #{int(o_row['FG3_RANK'])} 3PM<br>
@@ -901,7 +1002,6 @@ elif st.session_state.active_page == "news":
             use_container_width=True
         )
 
-        st.markdown("---")
         st.markdown(f"### 🏥 {p_team} Injury Report & Impact on {player_name}")
         if impact_breakdown_rows:
             st.markdown("**Historical On/Off Impact Breakdown (When Teammate is OUT):**")
@@ -931,7 +1031,6 @@ elif st.session_state.active_page == "news":
         else:
             st.info(f"{o_clean} Injury Report: Clean / None listed")
 
-        st.markdown("---")
         st.markdown(f"### 📡 Latest Headlines ({player_name}, {p_team}, {o_clean})")
         relevant_news = [
             n for n in live_news
@@ -946,7 +1045,7 @@ elif st.session_state.active_page == "news":
         else:
             st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
 
-    # Bottom Navigation Bar (Grey Buttons)
+    # Bottom Navigation Bar (No Divider Line)
     b_col1, b_col2 = st.columns(2)
     with b_col1:
         st.button("⬅️  📊 Statistics & Projections", on_click=go_to_stats, use_container_width=True, type="secondary")
