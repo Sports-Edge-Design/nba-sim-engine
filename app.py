@@ -562,16 +562,22 @@ def get_espn_fantasy_projections(season_year=2027):
     return proj_lookup
 @st.cache_data(ttl=900, show_spinner="Fetching live DFS prop lines...")
 def get_live_dfs_prop_lines():
-    """Fetches public NBA player prop lines (PTS, REB, AST, PRA, 3PM)."""
-    url = "https://api.prizepicks.com/projections?league_id=7&per_page=500&single_stat=true"
+    """Fetches public NBA player prop lines for upcoming games across all 11 stats."""
+    url = "https://api.prizepicks.com/projections?league_id=7&per_page=1000&single_stat=true"
     headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
     props_map = {}
     stat_map = {
         "Points": "PTS",
+        "Pts+Rebs+Asts": "PRA",
         "Rebounds": "REB",
         "Assists": "AST",
-        "Pts+Rebs+Asts": "PRA",
+        "Rebs+Asts": "RA",
         "3-PT Made": "3PM",
+        "Turnovers": "TOV",
+        "Blocked Shots": "BLK",
+        "Steals": "STL",
+        "FG Attempted": "FGA",
+        "3-PT Attempted": "3PA",
     }
     try:
         resp = requests.get(url, headers=headers, timeout=10).json()
@@ -581,6 +587,8 @@ def get_live_dfs_prop_lines():
                 players[item.get("id")] = item.get("attributes", {}).get("name", "")
         for proj in resp.get("data", []):
             attrs = proj.get("attributes", {})
+            if attrs.get("odds_type", "standard") != "standard":
+                continue
             stat_type = stat_map.get(attrs.get("stat_type"))
             line_score = attrs.get("line_score")
             p_id = proj.get("relationships", {}).get("new_player", {}).get("data", {}).get("id")
@@ -1567,31 +1575,32 @@ elif st.session_state.active_page == "backtest":
         st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
 
 elif st.session_state.active_page == "fantasy":
+ elif st.session_state.active_page == "fantasy":
     st.button("⬅️ 📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
     st.markdown(
         """
         <div class='hud-panel' style='padding: 20px; border-left: 4px solid #f59e0b; margin-bottom: 18px;'>
             <div style='font-family:Orbitron; font-size:20px; font-weight:800; color:#f8fafc;'>
-                🏆 FANTASY BASKETBALL PROJECTIONS & CONSENSUS SEARCH
+                🎯 UPCOMING GAME PLAYER LINES
             </div>
             <div style='color:#94a3b8; font-size:13px; margin-top:4px;'>
-                Search any active NBA player to compare live ESPN Fantasy projections, DFS prop lines, and your local dataset baselines.
+                Search any NBA player on the upcoming slate to view live platform lines (PTS, PRA, REB, AST, RA, 3PM, TOV, BLK, STL, FGA, 3PA).
             </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    espn_proj_map = get_espn_fantasy_projections(season_year=2027)
     dfs_props_map = get_live_dfs_prop_lines()
     name_col = "athlete_display_name" if "athlete_display_name" in reg_df.columns else "PLAYER_NAME"
     local_names = set(reg_df[name_col].dropna().unique()) if not reg_df.empty and name_col in reg_df.columns else set()
-    all_searchable_players = sorted(list(local_names.union({v["Player"] for v in espn_proj_map.values()})))
+    board_names = {name.title() for name in dfs_props_map.keys()}
+    all_searchable_players = sorted(list(local_names.union(board_names)))
 
     if not all_searchable_players:
         st.warning("No player data loaded yet. Check your Parquet data source or internet connection.")
     else:
-        default_idx = all_searchable_players.index("Nikola Jokic") if "Nikola Jokic" in all_searchable_players else 0
+        default_idx = all_searchable_players.index("Amen Thompson") if "Amen Thompson" in all_searchable_players else 0
         search_col1, search_col2 = st.columns([2, 1])
         with search_col1:
             selected_fantasy_player = st.selectbox(
@@ -1602,75 +1611,54 @@ elif st.session_state.active_page == "fantasy":
             )
         with search_col2:
             st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
-            if st.button("🔄 Refresh Live Feeds", use_container_width=True):
-                get_espn_fantasy_projections.clear()
+            if st.button("🔄 Refresh Live Lines", use_container_width=True):
                 get_live_dfs_prop_lines.clear()
                 st.rerun()
 
-        p_key = selected_fantasy_player.strip().lower()
-        espn_data = espn_proj_map.get(p_key)
-        player_props = dfs_props_map.get(p_key, {})
-
-        r_name_col = "athlete_display_name" if "athlete_display_name" in reg_df.columns else "PLAYER_NAME"
-        r_date_col = "game_date" if "game_date" in reg_df.columns else "GAME_DATE"
-        p_reg = (
-            reg_df[reg_df[r_name_col].str.lower() == p_key].sort_values(r_date_col)
-            if not reg_df.empty and r_name_col in reg_df.columns
-            else pd.DataFrame()
+        st.caption(
+            f"📡 Live Board Status: {len(dfs_props_map)} players with active upcoming game lines"
+            if dfs_props_map
+            else "📡 Live Board Status: 0 active lines returned (no games on board or feed rate-limited)"
         )
 
-        if espn_data:
-            st.markdown(f"### 📡 Live ESPN Fantasy Consensus — **{espn_data['Player']}**")
+        p_key = selected_fantasy_player.strip().lower()
+        player_props = dfs_props_map.get(p_key, {})
+
+        if player_props:
+            st.markdown(f"### 🎯 Live Upcoming Game Lines — **{selected_fantasy_player}**")
+
             m1, m2, m3, m4, m5, m6 = st.columns(6)
-            m1.metric("ESPN FPTS", f"{espn_data['ESPN_FPTS']}")
-            m2.metric("Proj PTS", f"{espn_data['PTS']}")
-            m3.metric("Proj REB", f"{espn_data['REB']}")
-            m4.metric("Proj AST", f"{espn_data['AST']}")
-            m5.metric("Proj PRA", f"{espn_data['PRA']}")
-            m6.metric("Proj 3PM", f"{espn_data['FG3M']}")
+            m1.metric("PTS", player_props.get("PTS", "—"))
+            m2.metric("PRA", player_props.get("PRA", "—"))
+            m3.metric("REB", player_props.get("REB", "—"))
+            m4.metric("AST", player_props.get("AST", "—"))
+            m5.metric("REB+AST", player_props.get("RA", "—"))
+            m6.metric("3PM", player_props.get("3PM", "—"))
 
-            st.markdown("#### Full Projected Box Score (ESPN Consensus)")
-            espn_table_df = pd.DataFrame([espn_data])[["Player", "MIN", "PTS", "REB", "AST", "PRA", "RA", "FG3M", "STL", "BLK", "TOV", "ESPN_FPTS"]]
-            render_hud_table(espn_table_df)
+            m7, m8, m9, m10, m11, _ = st.columns(6)
+            m7.metric("TOV", player_props.get("TOV", "—"))
+            m8.metric("BLK", player_props.get("BLK", "—"))
+            m9.metric("STL", player_props.get("STL", "—"))
+            m10.metric("FGA", player_props.get("FGA", "—"))
+            m11.metric("3PA", player_props.get("3PA", "—"))
+
+            line_row = {
+                "PLAYER": selected_fantasy_player,
+                "PTS": player_props.get("PTS", "—"),
+                "PRA": player_props.get("PRA", "—"),
+                "REB": player_props.get("REB", "—"),
+                "AST": player_props.get("AST", "—"),
+                "RA": player_props.get("RA", "—"),
+                "3PM": player_props.get("3PM", "—"),
+                "TOV": player_props.get("TOV", "—"),
+                "BLK": player_props.get("BLK", "—"),
+                "STL": player_props.get("STL", "—"),
+                "FGA": player_props.get("FGA", "—"),
+                "3PA": player_props.get("3PA", "—"),
+            }
+            render_hud_table(pd.DataFrame([line_row]))
         else:
-            st.info(f"Live ESPN Fantasy projection split is currently unavailable for **{selected_fantasy_player}** (outside top 600 rostered or off-season feed). Showing your local model & historical baseline below.")
-
-        if not p_reg.empty:
-            pts_c = "points" if "points" in p_reg.columns else "PTS"
-            reb_c = "rebounds" if "rebounds" in p_reg.columns else "REB"
-            ast_c = "assists" if "assists" in p_reg.columns else "AST"
-            recent_10 = p_reg.tail(10)
-
-            season_avg_pts = round(p_reg[pts_c].mean(), 1)
-            season_avg_reb = round(p_reg[reb_c].mean(), 1)
-            season_avg_ast = round(p_reg[ast_c].mean(), 1)
-            season_avg_pra = round((p_reg[pts_c] + p_reg[reb_c] + p_reg[ast_c]).mean(), 1)
-
-            l10_pts = round(recent_10[pts_c].mean(), 1)
-            l10_reb = round(recent_10[reb_c].mean(), 1)
-            l10_ast = round(recent_10[ast_c].mean(), 1)
-            l10_pra = round((recent_10[pts_c] + recent_10[reb_c] + recent_10[ast_c]).mean(), 1)
-
-            st.markdown("### 📊 Local Dataset Baseline vs. ESPN Consensus & DFS Prop Lines")
-            comp_rows = [
-                {"Source": "Current Season Avg", "PTS": season_avg_pts, "REB": season_avg_reb, "AST": season_avg_ast, "PRA": season_avg_pra},
-                {"Source": "Last 10 Games Avg", "PTS": l10_pts, "REB": l10_reb, "AST": l10_ast, "PRA": l10_pra},
-            ]
-            if espn_data:
-                comp_rows.append(
-                    {"Source": "ESPN Fantasy Consensus", "PTS": espn_data["PTS"], "REB": espn_data["REB"], "AST": espn_data["AST"], "PRA": espn_data["PRA"]}
-                )
-            if player_props:
-                comp_rows.append(
-                    {
-                        "Source": "Live DFS Prop Line",
-                        "PTS": player_props.get("PTS", "-"),
-                        "REB": player_props.get("REB", "-"),
-                        "AST": player_props.get("AST", "-"),
-                        "PRA": player_props.get("PRA", "-"),
-                    }
-                )
-            render_hud_table(pd.DataFrame(comp_rows))
+            st.info(f"No upcoming game lines are currently posted on the board for **{selected_fantasy_player}**.")
     # Bottom Navigation Bar (4 Pages)
     inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
     b_col1, b_col2, b_col3, b_col4 = st.columns(4)
