@@ -563,35 +563,44 @@ def get_espn_fantasy_projections(season_year=2027):
 @st.cache_data(ttl=900, show_spinner="Fetching live DFS prop lines...")
 def get_live_dfs_prop_lines():
     """Fetches and merges live NBA player prop lines across PrizePicks, Underdog, and Odds API."""
+    import re
+
+    def norm_name(raw_name):
+        s = raw_name.strip().lower()
+        s = re.sub(r"[.\'\-]", "", s)
+        s = re.sub(r"\s+(jr|sr|ii|iii|iv)$", "", s)
+        return re.sub(r"\s+", " ", s).strip()
+
     props_map = {}
     diagnostics = []
+    unmapped_stats = set()
+
+    # Lowercase normalized keys across PrizePicks, Underdog, and The Odds API
     stat_map = {
-        # PrizePicks labels (standard + variant strings)
-        "Points": "PTS",
-        "Pts+Rebs+Asts": "PRA",
-        "Rebounds": "REB",
-        "Assists": "AST",
-        "Rebs+Asts": "RA",
-        "3-PT Made": "3PM",
-        "3-Pointers Made": "3PM",
-        "Turnovers": "TOV",
-        "Blocked Shots": "BLK",
-        "Blocks": "BLK",
-        "Steals": "STL",
-        "FG Attempted": "FGA",
-        "Field Goals Attempted": "FGA",
-        "3-PT Attempted": "3PA",
-        "3-Pointers Attempted": "3PA",
-        # Underdog Fantasy stat keys
+        # PrizePicks labels
         "points": "PTS",
-        "pts_rebs_asts": "PRA",
+        "pts+rebs+asts": "PRA",
+        "points + rebounds + assists": "PRA",
         "rebounds": "REB",
         "assists": "AST",
-        "rebounds_assists": "RA",
-        "three_points_made": "3PM",
+        "rebs+asts": "RA",
+        "rebounds + assists": "RA",
+        "3-pt made": "3PM",
+        "3-pointers made": "3PM",
+        "three pointers made": "3PM",
         "turnovers": "TOV",
+        "blocked shots": "BLK",
         "blocks": "BLK",
         "steals": "STL",
+        "fg attempted": "FGA",
+        "field goals attempted": "FGA",
+        "3-pt attempted": "3PA",
+        "3-pointers attempted": "3PA",
+        "three pointers attempted": "3PA",
+        # Underdog Fantasy stat keys
+        "pts_rebs_asts": "PRA",
+        "rebounds_assists": "RA",
+        "three_points_made": "3PM",
         "field_goals_attempted": "FGA",
         "three_points_attempted": "3PA",
         # The Odds API market keys
@@ -608,7 +617,7 @@ def get_live_dfs_prop_lines():
         "player_three_pointers_attempted": "3PA",
     }
 
-    # 1. PrizePicks full board (omit single_stat=true so Rebs+Asts and all markets load)
+    # 1. PrizePicks full board (prefer standard line, fallback to goblin/demon if standard isn't posted)
     pp_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         "Accept": "application/json, text/plain, */*",
@@ -631,22 +640,30 @@ def get_live_dfs_prop_lines():
                     for item in resp.get("included", [])
                     if item.get("type") == "new_player"
                 }
-                for proj in resp.get("data", []):
+                # Sort so "standard" lines are written first, and goblin/demon fill any missing markets
+                projs = sorted(
+                    resp.get("data", []),
+                    key=lambda x: 0 if x.get("attributes", {}).get("odds_type", "standard") == "standard" else 1,
+                )
+                for proj in projs:
                     attrs = proj.get("attributes", {})
-                    if attrs.get("odds_type", "standard") != "standard":
+                    raw_stat = str(attrs.get("stat_type", "")).strip()
+                    stat_type = stat_map.get(raw_stat.lower())
+                    if not stat_type:
+                        if raw_stat:
+                            unmapped_stats.add(raw_stat)
                         continue
-                    stat_type = stat_map.get(attrs.get("stat_type"))
                     line_score = attrs.get("line_score")
                     p_id = proj.get("relationships", {}).get("new_player", {}).get("data", {}).get("id")
-                    p_name = players.get(p_id, "").strip().lower()
-                    if p_name and stat_type and line_score is not None:
-                        props_map.setdefault(p_name, {})[stat_type] = float(line_score)
+                    p_name = norm_name(players.get(p_id, ""))
+                    if p_name and line_score is not None:
+                        props_map.setdefault(p_name, {}).setdefault(stat_type, float(line_score))
                 if props_map:
                     break
         except Exception as e:
             diagnostics.append(f"{pp_host}: {type(e).__name__}")
 
-    # 2. Merge Underdog Fantasy lines to fill any missing stats (AST, 3PM, BLK, STL, FGA, 3PA)
+    # 2. Merge Underdog Fantasy lines to fill any remaining gaps
     ud_headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         "Accept": "application/json",
@@ -661,7 +678,7 @@ def get_live_dfs_prop_lines():
         if r2.status_code == 200:
             ud = r2.json()
             players = {
-                p.get("id"): f"{p.get('first_name', '')} {p.get('last_name', '')}".strip().lower()
+                p.get("id"): norm_name(f"{p.get('first_name', '')} {p.get('last_name', '')}")
                 for p in ud.get("players", [])
                 if p.get("sport_id") == "NBA"
             }
@@ -673,14 +690,15 @@ def get_live_dfs_prop_lines():
                 app_stat = ou.get("appearance_stat", {})
                 p_id = appearances.get(app_stat.get("appearance_id"))
                 p_name = players.get(p_id, "")
-                stat_type = stat_map.get(app_stat.get("stat"))
+                raw_stat = str(app_stat.get("stat", "")).strip()
+                stat_type = stat_map.get(raw_stat.lower())
                 stat_val = line.get("stat_value")
                 if p_name and stat_type and stat_val is not None:
                     props_map.setdefault(p_name, {}).setdefault(stat_type, float(stat_val))
     except Exception as e:
         diagnostics.append(f"underdog: {type(e).__name__}")
 
-    # 3. Merge The Odds API (if ODDS_API_KEY is set in st.secrets) to fill remaining sportsbook props
+    # 3. Merge The Odds API (if ODDS_API_KEY is set in st.secrets)
     odds_key = st.secrets.get("ODDS_API_KEY", "") if hasattr(st, "secrets") else ""
     if odds_key:
         try:
@@ -700,15 +718,18 @@ def get_live_dfs_prop_lines():
                         continue
                     for bm in pr.json().get("bookmakers", []):
                         for mkt in bm.get("markets", []):
-                            s_key = stat_map.get(mkt.get("key"))
+                            s_key = stat_map.get(mkt.get("key", "").lower())
                             if not s_key:
                                 continue
                             for out in mkt.get("outcomes", []):
                                 if out.get("name") == "Over" and out.get("description") and out.get("point") is not None:
-                                    p_name = out["description"].strip().lower()
+                                    p_name = norm_name(out["description"])
                                     props_map.setdefault(p_name, {}).setdefault(s_key, float(out["point"]))
         except Exception as e:
             diagnostics.append(f"odds-api: {type(e).__name__}")
+
+    if unmapped_stats:
+        diagnostics.append(f"other-labels: {', '.join(sorted(unmapped_stats)[:6])}")
 
     return props_map, " | ".join(diagnostics)
     #==========================================
@@ -1722,7 +1743,8 @@ elif st.session_state.active_page == "fantasy":
             else f"📡 Live Board Status: 0 active lines returned — Diagnostics: {feed_diag}"
         )
 
-        p_key = selected_fantasy_player.strip().lower()
+        import re
+        p_key = re.sub(r"\s+", " ", re.sub(r"\s+(jr|sr|ii|iii|iv)$", "", re.sub(r"[.\'\-]", "", selected_fantasy_player.strip().lower()))).strip()
         player_props = dfs_props_map.get(p_key, {})
 
         if player_props:
