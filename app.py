@@ -857,6 +857,7 @@ def run_player_mc_core(
         inj["name"] for inj in team_injuries
         if inj["name"] != player_name and any(k in inj["status"].lower() for k in ["out", "suspend", "inactive", "doubtful"])
     ]
+    recent_dt_cutoff = p_tg["GAME_DT"].nlargest(25).min() if len(p_tg) >= 25 else p_tg["GAME_DT"].min()
     for tm_full in auto_out_teammates:
         tm_df = reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] == tm_full)]
         if not tm_df.empty:
@@ -865,7 +866,9 @@ def run_player_mc_core(
             off_g = p_tg[~p_tg["game_id"].isin(tm_games)]
             on_g = p_tg[p_tg["game_id"].isin(tm_games)]
             if len(off_g) >= 3 and len(on_g) >= 3:
-                w = min(1.0, len(off_g) / 14.0) * usg_weight
+                recent_off_cnt = int((off_g["GAME_DT"] >= recent_dt_cutoff).sum())
+                recency_scale = 0.45 + 0.55 * (recent_off_cnt / max(len(off_g), 1))
+                w = min(1.0, len(off_g) / 14.0) * usg_weight * recency_scale
                 combined_min_delta += (off_g["MIN_NUM"].mean() - on_g["MIN_NUM"].mean()) * w
                 combined_usg_delta += (off_g["USG_PCT"].mean() - on_g["USG_PCT"].mean()) * w
                 for s in core_stats:
@@ -878,6 +881,10 @@ def run_player_mc_core(
         for s in core_stats:
             if stat_on_off[s] > 1.0:
                 stat_on_off[s] = 1.0 + 0.65 * (stat_on_off[s] - 1.0)
+
+    # Hard cap stacked multi-injury rate multipliers to [-10%, +14%]
+    for s in core_stats:
+        stat_on_off[s] = float(np.clip(stat_on_off[s], 0.90, 1.14))
 
     combined_min_delta = float(np.clip(combined_min_delta, -3.0, 6.5))
     ewma_min = float(player_df["MIN_NUM"].ewm(span=12, adjust=False).mean().iloc[-1])
@@ -911,19 +918,33 @@ def run_player_mc_core(
         # Keep non-injury matchup/context swings within +/- 7.5% before teammate ON/OFF boosts
         stat_mults[s] = float(np.clip(raw_mult, 0.925, 1.075)) * stat_on_off[s]
 
-    # Monte Carlo Joint Simulation (Mean-Preserving Minutes & Symmetric Winsorization)
+  # Monte Carlo Joint Simulation (Mean-Preserving Minutes, Foul-Trouble Tail & Symmetric Winsorization)
     rng = np.random.default_rng(seed=seed)
     hist_min_sd = float(np.clip(player_df["MIN_NUM"].tail(20).std(), 2.2, 5.2))
     blowout_prob = float(np.clip((abs(expected_margin) - 10.5) * 0.014, 0.01, 0.16))
     ot_prob = 0.0 if restriction_flag else float(np.clip(0.055 - abs(expected_margin) * 0.0025, 0.01, 0.055))
-    regime = rng.choice([0, 1, 2], size=n_sims, p=[1.0 - blowout_prob - ot_prob, blowout_prob, ot_prob])
+
+    foul_col = next((c for c in ["PF", "FOULS", "fouls"] if c in player_df.columns), None)
+    if foul_col:
+        pf_per_36 = float((player_df[foul_col].tail(20).sum() / max(player_df["MIN_NUM"].tail(20).sum(), 1.0)) * 36.0)
+    else:
+        pf_per_36 = 3.2 if p_arch == "Big" else 2.5
+    foul_prob = float(np.clip((pf_per_36 - 2.1) * 0.025, 0.02, 0.08))
+
+    norm_prob = max(0.50, 1.0 - blowout_prob - ot_prob - foul_prob)
+    regime = rng.choice([0, 1, 2, 3], size=n_sims, p=[norm_prob, blowout_prob, ot_prob, foul_prob])
     t_mins_raw = np.clip(
         np.where(regime == 0, rng.normal(proj_min, hist_min_sd, n_sims),
-        np.where(regime == 1, rng.normal(proj_min - 4.5, 2.2, n_sims), rng.normal(proj_min + 4.5, 1.5, n_sims))),
+        np.where(regime == 1, rng.normal(proj_min - 4.5, 2.2, n_sims),
+        np.where(regime == 2, rng.normal(proj_min + 4.5, 1.5, n_sims),
+                 rng.normal(proj_min * 0.76, 2.0, n_sims)))),
         6.0, 53.0
     )
-    # Re-center simulated minutes to proj_min so blowout tail risk adds variance without dragging the mean down
+    # Re-center simulated minutes to proj_min so blowout & foul-trouble tails add realistic variance without lowering the mean
     t_mins = np.clip(t_mins_raw + (proj_min - float(t_mins_raw.mean())), 6.0, 53.0)
+
+    # Pace-adjusted variance factor (bounded 0.92-1.08; preserves exact mean while sharpening tail probabilities)
+    pace_vol_scale = float(np.clip(lg_avg_pace / max(expected_game_pace, 90.0), 0.92, 1.08))
 
     eb_weight = len(player_df) / (len(player_df) + 10.0)
     rates_df, proj_rates, dispersion_r = pd.DataFrame(), {}, {}
@@ -946,7 +967,8 @@ def run_player_mc_core(
         r36 = per_min_hist * 36.0 if len(per_min_hist) >= 12 else per_min_curr * 36.0
         m36 = max(0.25, float(r36.mean()))
         v36 = max(m36 * 1.20, float(r36.var()))
-        dispersion_r[stat] = float(np.clip((m36 ** 2) / (v36 - m36), 1.2, 60.0))
+        base_r = float(np.clip((m36 ** 2) / (v36 - m36), 1.2, 60.0))
+        dispersion_r[stat] = float(np.clip(base_r * pace_vol_scale, 1.2, 60.0))
 
     clean_rates = rates_df[player_df["MIN_NUM"] >= 15.0] if len(rates_df[player_df["MIN_NUM"] >= 15.0]) >= 10 else rates_df
     corr_mat = clean_rates[core_stats].corr().fillna(0).to_numpy(copy=True)
@@ -2189,7 +2211,7 @@ elif st.session_state.active_page == "edges":
         edge_candidates = []
         with st.spinner(f"Scanning {len(matched_players)} active slate players across 10,000 Monte Carlo trials each..."):
             for full_name, props_dict in matched_players:
-                sim_res = run_player_mc_core(
+                sim_res = (
                     player_name=full_name,
                     reg_df=reg_df,
                     hist_df=hist_df,
