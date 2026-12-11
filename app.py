@@ -1863,7 +1863,7 @@ elif st.session_state.active_page == "news":
             st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
 
     #
-   render_nav_bar(team_injuries)
+render_nav_bar(team_injuries)
 # ==========================================
 # PAGE 3: WALK-FORWARD BACKTESTING & CALIBRATION
 # ==========================================
