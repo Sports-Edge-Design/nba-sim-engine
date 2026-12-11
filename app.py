@@ -1,3 +1,4 @@
+import os
 import datetime
 from zoneinfo import ZoneInfo
 import requests
@@ -159,9 +160,6 @@ if "active_page" not in st.session_state:
     st.session_state.active_page = "stats"
 if "projection_log" not in st.session_state:
     st.session_state.projection_log = []
-
-def go_to_news():
-    st.session_state.active_page = "news"
 
 def go_to_stats():
     st.session_state.active_page = "stats"
@@ -760,20 +758,16 @@ def go_to_edges():
 
 
 def render_nav_bar(team_injuries):
-    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
     cur = st.session_state.active_page
-    b1, b2, b3, b4, b5 = st.columns(5)
+    b1, b2, b3, b4 = st.columns(4)
     with b1:
         st.button("📊 Stats & Sims", on_click=go_to_stats, use_container_width=True, disabled=(cur == "stats"), key=f"{cur}_nav1")
     with b2:
-        st.button(f"📰 News & Inj{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(cur == "news"), key=f"{cur}_nav2")
+        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(cur == "backtest"), key=f"{cur}_nav2")
     with b3:
-        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(cur == "backtest"), key=f"{cur}_nav3")
+        st.button("🏆 Slate Lines", on_click=go_to_fantasy, use_container_width=True, disabled=(cur == "fantasy"), key=f"{cur}_nav3")
     with b4:
-        st.button("🏆 Slate Lines", on_click=go_to_fantasy, use_container_width=True, disabled=(cur == "fantasy"), key=f"{cur}_nav4")
-    with b5:
-        st.button("⚡ Slate Edges", on_click=go_to_edges, use_container_width=True, disabled=(cur == "edges"), key=f"{cur}_nav5")
-
+        st.button("⚡ Slate Edges", on_click=go_to_edges, use_container_width=True, disabled=(cur == "edges"), key=f"{cur}_nav4")
 
 @st.cache_data(ttl=600, show_spinner=False)
 def run_player_mc_core(
@@ -1769,107 +1763,7 @@ if st.session_state.active_page == "stats":
 
     render_nav_bar(team_injuries)
 
-# ==========================================
-# PAGE 2: DEDICATED NEWS, INJURIES & IMPACT PAGE
-# ==========================================
-elif st.session_state.active_page == "news":
-    st.button("⬅️  📊 Back to Statistics & Projections", on_click=go_to_stats)
-    st.markdown(f"## 📰 Live News, Injury Report & Impact Summary — {player_name}")
 
-    if restriction_flag:
-        st.warning(f"⚠️ **Minutes Restriction Alert:** {restriction_reason} → Capped/Adjusted to **{projected_minutes:.1f} min**")
-    elif restriction_reason:
-        st.warning(f"🩹 **Player Injury Status:** {restriction_reason}")
-
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Projected Minutes", f"{projected_minutes:.1f} min", f"{projected_minutes - ewma_min:+.1f} vs EWMA")
-    k2.metric("Projected USG%", f"{projected_usg:.1f}%", f"{combined_usg_delta:+.1f}% from OUTs")
-    k3.metric("Active OUT Teammates", f"{len(injured_teammates)}")
-    k4.metric("Opponent Listed Injuries", f"{len(injuries_map.get(o_clean, []))}")
-
-    imp_col1, imp_col2 = st.columns([1.15, 1])
-
-    with imp_col1:
-        st.markdown(f"### 🎯 {player_name} — Outcome & Matchup Breakdown")
-        
-        st.markdown(
-            f"""
-            <div style="background:linear-gradient(145deg, rgba(15, 23, 42, 0.9), rgba(9, 13, 26, 0.95)); border:1px solid rgba(56, 189, 248, 0.35); box-shadow:0 4px 20px rgba(0,0,0,0.45), inset 0 0 14px rgba(56,189,248,0.06); border-radius:12px; padding:16px; margin-bottom:14px;">
-                <div style="font-size:15px; font-weight:700; color:#f8fafc; margin-bottom:8px;">
-                    🎲 {stat_category} Projection vs {benchmark_value}: 
-                    <span style="color:#34d399;">{proj_mean:.2f} Mean</span> (Med: {proj_med})
-                </div>
-                <div style="font-size:13px; color:#cbd5e1; line-height:1.65;">
-- <b>Sim Probabilities:</b> <span style="color:#34d399;">{above_prob:.1f}% Above</span> / <span style="color:#fb7185;">{below_prob:.1f}% Below</span> (25%–75% Range: <b>{int(p25_stat)}–{int(p75_stat)}</b>)<br>
-- <b>Role & Efficiency:</b> {projected_minutes:.1f} Proj Mins • {projected_usg:.1f}% Proj USG • {szn_ts:.1f}% TS% ({fg2_share:.0f}% 2PA / {fg3_share:.0f}% 3PA)<br>
-- <b>Matchup & Pace:</b> {expected_game_pace:.1f} Proj Pace • {implied_team_pts:.1f} Implied Team Pts • Back-to-Back: <b>{'Yes' if is_b2b else 'No'}</b><br>
-- <b>Opponent Defense ({o_clean}):</b> #{int(o_row['DEF_RANK'])} Def Rtg • #{int(o_row['REB_RANK'])} Reb • #{int(o_row['AST_RANK'])} Ast • #{int(o_row['FG3_RANK'])} 3PM<br>
-- <b>Positional DvP ({p_arch}):</b> PTS <b>{dvp_m['PTS']:.2f}x</b> | REB <b>{dvp_m['REB']:.2f}x</b> | AST <b>{dvp_m['AST']:.2f}x</b> | 3PM <b>{dvp_m['FG3M']:.2f}x</b>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-
-        snap_stats = ["Points", "Rebounds", "Assists", "PRA", "3-Pointers Made"]
-        snap_cols = st.columns(5)
-        for idx_s, s_name in enumerate(snap_stats):
-            s_arr = all_sims[s_name]
-            short_lbl = {"3-Pointers Made": "3PM", "Points": "PTS", "Rebounds": "REB", "Assists": "AST", "PRA": "PRA"}[s_name]
-            snap_cols[idx_s].metric(short_lbl, f"{np.mean(s_arr):.1f}", f"Med {int(np.median(s_arr))}")
-
-        x_query = requests.utils.quote(f"{player_name} OR {p_team} NBA injury OR lineup")
-        st.link_button(
-            f"𝕏 Search Live X / Twitter Updates for {player_name} & {p_team} ↗",
-            url=f"https://x.com/search?q={x_query}&f=live",
-            use_container_width=True
-        )
-
-        st.markdown(f"### 🏥 {p_team} Injury Report & Impact on {player_name}")
-        if impact_breakdown_rows:
-            st.markdown("**Historical On/Off Impact Breakdown (When Teammate is OUT):**")
-            render_hud_table(pd.DataFrame(impact_breakdown_rows))
-        else:
-            st.info(f"No active `OUT` teammates impacting {player_name}'s rotation right now.")
-
-        st.markdown(f"**Official {p_team} Injury List:**")
-        if team_injuries:
-            inj_summary_rows = [
-                {"Player": i["name"], "Status": i["status"], "Injury": i["type"] or "—", "Note": i["comment"]}
-                for i in team_injuries
-            ]
-            render_hud_table(pd.DataFrame(inj_summary_rows))
-        else:
-            st.caption(f"No players currently listed on {p_team}'s official ESPN injury report.")
-
-    with imp_col2:
-        st.markdown(f"### 🗞️ Live News & {o_clean} Opponent Status")
-        opp_injuries = injuries_map.get(o_clean, [])
-        if opp_injuries:
-            opp_rows = [
-                {"Opponent Player": i["name"], "Status": i["status"], "Injury": i["type"] or "—", "Note": i["comment"]}
-                for i in opp_injuries
-            ]
-            render_hud_table(pd.DataFrame(opp_rows))
-        else:
-            st.info(f"{o_clean} Injury Report: Clean / None listed")
-
-        st.markdown(f"### 📡 Latest Headlines ({player_name}, {p_team}, {o_clean})")
-        relevant_news = [
-            n for n in live_news
-            if (player_name in n["tags"]) or (p_team in n["tags"]) or (o_clean in n["tags"])
-            or (player_name.lower() in n["headline"].lower())
-        ]
-        if relevant_news:
-            for item in relevant_news[:6]:
-                st.markdown(f"**• {item['headline']}**")
-                if item["description"]:
-                    st.caption(item["description"])
-        else:
-            st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
-
-    #
-        render_nav_bar(team_injuries)
 # ==========================================
 # PAGE 3: WALK-FORWARD BACKTESTING & CALIBRATION
 # ==========================================
@@ -2442,3 +2336,90 @@ elif st.session_state.active_page == "edges":
                 )
 
     render_nav_bar(team_injuries)
+
+    st.markdown("---")
+    st.markdown("### 📊 Live Model Calibration & Accuracy Tracker")
+    st.caption("Snapshot your engine's pre-game probabilities before tip-off, then grade actual box score results (`1` = Hit, `0` = Miss) to measure live hit rate and Brier calibration.")
+
+    LOG_FILE = "calibration_log.csv"
+    LOG_COLS = ["date", "matchup", "player", "stat", "pick", "line", "win_prob", "result"]
+
+    if os.path.exists(LOG_FILE):
+        cal_df = pd.read_csv(LOG_FILE)
+    else:
+        cal_df = pd.DataFrame(columns=LOG_COLS)
+
+    # Find the list of top edge dicts in local scope (e.g., top_edges / edge_rows)
+    _edge_candidates = [
+        v for v in locals().values()
+        if isinstance(v, list) and len(v) > 0 and isinstance(v[0], dict) and "Sim Prob %" in v[0]
+    ]
+    _active_edges = _edge_candidates[0] if _edge_candidates else []
+
+    if _active_edges:
+        if st.button("📌 Snapshot Top Edges Before Tip-Off", key="snap_cal_edges"):
+            today_str = datetime.datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d")
+            new_rows = []
+            for edge in _active_edges[:10]:
+                new_rows.append({
+                    "date": today_str,
+                    "matchup": edge.get("Matchup", ""),
+                    "player": edge.get("Player", ""),
+                    "stat": edge.get("Stat", ""),
+                    "pick": edge.get("Direction", ""),
+                    "line": edge.get("Line", 0.0),
+                    "win_prob": round(float(edge.get("Sim Prob %", 50.0)), 1),
+                    "result": "",
+                })
+            combined_cal = pd.concat([cal_df, pd.DataFrame(new_rows)], ignore_index=True)
+            combined_cal = combined_cal.drop_duplicates(subset=["date", "player", "stat", "line"], keep="first")
+            combined_cal.to_csv(LOG_FILE, index=False)
+            st.success("Pre-game probabilities locked! Grade them after tonight's games finish.")
+            cal_df = combined_cal
+
+    if not cal_df.empty:
+        edited_cal = st.data_editor(
+            cal_df,
+            num_rows="dynamic",
+            use_container_width=True,
+            key="live_cal_editor",
+            column_config={
+                "result": st.column_config.SelectboxColumn(
+                    "Result (1=Hit, 0=Miss)",
+                    options=["", "1", "0", "PUSH"],
+                    default="",
+                )
+            },
+        )
+        c_save, c_dl = st.columns(2)
+        with c_save:
+            if st.button("💾 Save Graded Results", key="save_cal_btn"):
+                edited_cal.to_csv(LOG_FILE, index=False)
+                st.success("Graded results saved!")
+                cal_df = edited_cal
+        with c_dl:
+            st.download_button(
+                "⬇️ Download Calibration CSV Backup",
+                data=edited_cal.to_csv(index=False),
+                file_name="nba_sim_calibration_log.csv",
+                mime="text/csv",
+                key="dl_cal_btn",
+            )
+
+        graded = cal_df[cal_df["result"].astype(str).isin(["1", "0", "1.0", "0.0"])].copy()
+        if not graded.empty:
+            graded["hit"] = graded["result"].astype(float)
+            graded["prob_dec"] = graded["win_prob"].astype(float) / 100.0
+
+            actual_acc = graded["hit"].mean() * 100.0
+            pred_acc = graded["prob_dec"].mean() * 100.0
+            over_pct = (graded["pick"] == "OVER").mean() * 100.0
+            brier = ((graded["prob_dec"] - graded["hit"]) ** 2).mean()
+
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Graded Picks", len(graded))
+            m2.metric("Actual Hit Rate", f"{actual_acc:.1f}%", f"{actual_acc - pred_acc:+.1f}% vs model")
+            m3.metric("Over / Under Split", f"{over_pct:.0f}% / {100 - over_pct:.0f}%")
+            m4.metric("Brier Score", f"{brier:.4f}", "< 0.250 beats coin flip", delta_color="inverse")
+    else:
+        st.caption("No pre-game edges logged yet. Run your Slate Edges scan and click 'Snapshot Top Edges Before Tip-Off' to begin tracking.")
