@@ -1761,7 +1761,7 @@ if st.session_state.active_page == "stats":
     render_hud_table(hit_df)
 
 
-   render_nav_bar(team_injuries)
+    render_nav_bar(team_injuries)
 
 # ==========================================
 # PAGE 2: DEDICATED NEWS, INJURIES & IMPACT PAGE
