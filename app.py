@@ -2313,7 +2313,7 @@ elif st.session_state.active_page == "edges":
                         continue
                     if dir_filter == "UNDER Only" and direction != "UNDER":
                         continue
-                   if win_prob < float(min_prob_thresh):
+                    if win_prob < float(min_prob_thresh):
                         continue
                     if standard_only and win_prob > 88.0:
                         continue
