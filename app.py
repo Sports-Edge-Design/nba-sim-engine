@@ -656,7 +656,7 @@ def get_live_dfs_prop_lines():
                     resp.get("data", []),
                     key=lambda x: 0 if x.get("attributes", {}).get("odds_type", "standard") == "standard" else 1,
                 )
-              for proj in projs:
+                for proj in projs:
                     attrs = proj.get("attributes", {})
                     if str(attrs.get("odds_type", "standard")).lower() != "standard":
                         continue
@@ -671,7 +671,7 @@ def get_live_dfs_prop_lines():
                     p_name = norm_name(players.get(p_id, ""))
                     if p_name and line_score is not None:
                         props_map.setdefault(p_name, {}).setdefault(stat_type, float(line_score))
-            if props_map:
+                if props_map:
                 break
         except Exception as e:
             diagnostics.append(f"{pp_host}: {type(e).__name__}")
