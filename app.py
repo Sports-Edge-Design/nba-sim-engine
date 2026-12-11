@@ -2149,7 +2149,7 @@ elif st.session_state.active_page == "edges":
 
     f1, f2, f3, f4 = st.columns([1.2, 1.1, 1.1, 1.0])
     with f1:
-        min_prob_thresh = st.slider("Min Simulated Hit Probability (%)", min_value=55, max_value=80, value=62, step=1)
+        min_prob_thresh = st.slider("Min Simulated Hit Probability (%)", min_value=55, max_value=80, value=57, step=1)
     with f2:
         dir_filter = st.selectbox("Direction Filter", ["Both (Over & Under)", "OVER Only", "UNDER Only"])
     with f3:
@@ -2208,7 +2208,7 @@ elif st.session_state.active_page == "edges":
                         continue
                     if s_code not in sim_res["sims_by_code"]:
                         continue
-                    if standard_only and s_code in ("BLK", "STL", "3PM", "TOV") and float(line_val) >= 1.5:
+                    if standard_only and s_code in ("BLK", "STL") and float(line_val) >= 1.5:
                         continue
                     arr = sim_res["sims_by_code"][s_code]
                     p_over = float(np.mean(arr > line_val) * 100.0)
