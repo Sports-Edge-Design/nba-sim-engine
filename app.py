@@ -657,13 +657,15 @@ def get_live_dfs_prop_lines():
                     key=lambda x: 0 if x.get("attributes", {}).get("odds_type", "standard") == "standard" else 1,
                 )
                 for proj in projs:
-                    attrs = proj.get("attributes", {})
-                    raw_stat = str(attrs.get("stat_type", "")).strip()
-                    stat_type = stat_map.get(raw_stat.lower())
-                    if not stat_type:
-                        if raw_stat:
-                            unmapped_stats.add(raw_stat)
-                        continue
+                attrs = proj.get("attributes", {})
+                if str(attrs.get("odds_type", "standard")).lower() != "standard":
+                    continue
+                raw_stat = str(attrs.get("stat_type", "")).strip()
+                stat_type = stat_map.get(raw_stat.lower())
+                if not stat_type:
+                    if raw_stat:
+                        unmapped_stats.add(raw_stat)
+                    continue
                     line_score = attrs.get("line_score")
                     p_id = proj.get("relationships", {}).get("new_player", {}).get("data", {}).get("id")
                     p_name = norm_name(players.get(p_id, ""))
