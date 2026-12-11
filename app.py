@@ -2211,7 +2211,7 @@ elif st.session_state.active_page == "edges":
         edge_candidates = []
         with st.spinner(f"Scanning {len(matched_players)} active slate players across 10,000 Monte Carlo trials each..."):
             for full_name, props_dict in matched_players:
-                sim_res = (
+                sim_res = run_player_mc_core(
                     player_name=full_name,
                     reg_df=reg_df,
                     hist_df=hist_df,
