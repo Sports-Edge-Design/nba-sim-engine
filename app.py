@@ -765,7 +765,7 @@ def render_nav_bar(team_injuries):
     with b2:
         st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(cur == "backtest"), key=f"{cur}_nav2")
     with b3:
-        st.button("🏆 Slate Lines", on_click=go_to_fantasy, use_container_width=True, disabled=(cur == "fantasy"), key=f"{cur}_nav3")
+        st.button("🏆 DFS Prop Lines", on_click=go_to_fantasy, use_container_width=True, disabled=(cur == "fantasy"), key=f"{cur}_nav3")
     with b4:
         st.button("⚡ Top Picks", on_click=go_to_edges, use_container_width=True, disabled=(cur == "edges"), key=f"{cur}_nav4")
 
