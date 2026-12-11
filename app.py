@@ -742,7 +742,346 @@ def get_live_dfs_prop_lines():
     if unmapped_stats:
         diagnostics.append(f"other-labels: {', '.join(sorted(unmapped_stats)[:6])}")
 
-    return props_map, " | ".join(diagnostics)
+    return props_map, " | ".join(diagnostics) 
+
+import re
+
+def normalize_player_key(raw_name: str) -> str:
+    s = str(raw_name).strip().lower()
+    s = re.sub(r"[.\'\-]", "", s)
+    s = re.sub(r"\s+(jr|sr|ii|iii|iv)$", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def go_to_edges():
+    st.session_state.active_page = "edges"
+
+
+def render_nav_bar(team_injuries):
+    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
+    cur = st.session_state.active_page
+    b1, b2, b3, b4, b5 = st.columns(5)
+    with b1:
+        st.button("📊 Stats & Sims", on_click=go_to_stats, use_container_width=True, disabled=(cur == "stats"), key=f"{cur}_nav1")
+    with b2:
+        st.button(f"📰 News & Inj{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(cur == "news"), key=f"{cur}_nav2")
+    with b3:
+        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(cur == "backtest"), key=f"{cur}_nav3")
+    with b4:
+        st.button("🏆 Slate Lines", on_click=go_to_fantasy, use_container_width=True, disabled=(cur == "fantasy"), key=f"{cur}_nav4")
+    with b5:
+        st.button("⚡ Slate Edges", on_click=go_to_edges, use_container_width=True, disabled=(cur == "edges"), key=f"{cur}_nav5")
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def run_player_mc_core(
+    player_name: str,
+    reg_df: pd.DataFrame,
+    hist_df: pd.DataFrame,
+    ts_df: pd.DataFrame,
+    dvp_df: pd.DataFrame,
+    slate: dict,
+    injuries_map: dict,
+    n_sims: int = 10000,
+    seed: int = 42,
+):
+    """Runs the calibrated Monte Carlo engine for a single player using live schedule & injuries."""
+    player_df = reg_df[reg_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
+    if len(player_df) < 5:
+        return None
+
+    player_full_hist = hist_df[hist_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
+    p_team = player_df["team_abbreviation"].iloc[-1]
+    if p_team not in slate:
+        return None  # Only scan players with an upcoming scheduled game
+
+    game_info = slate[p_team]
+    p_arch = player_df["ARCHETYPE"].iloc[-1]
+    p_row_matches = ts_df[ts_df["team_abbreviation"] == p_team]
+    if p_row_matches.empty:
+        return None
+    p_row = p_row_matches.iloc[0]
+
+    espn_abbr_map = {"SAS": "SA", "GSW": "GS", "NYK": "NY", "NOP": "NO", "UTA": "UTAH", "WAS": "WSH"}
+    o_clean = espn_abbr_map.get(game_info["opp"], game_info["opp"])
+    o_row_matches = ts_df[ts_df["team_abbreviation"] == o_clean]
+    if o_row_matches.empty:
+        return None
+    o_row = o_row_matches.iloc[0]
+
+    # Skip if player themselves is listed OUT / Doubtful / Suspended
+    team_injuries = injuries_map.get(p_team, [])
+    player_own_inj = next((inj for inj in team_injuries if inj["name"] == player_name), None)
+    restriction_flag = False
+    restriction_min_adj = 0.0
+    if player_own_inj:
+        st_low = player_own_inj["status"].lower()
+        c_low = player_own_inj["comment"].lower()
+        if any(k in st_low for k in ["out", "suspend", "doubtful", "inactive"]):
+            return None
+        if any(k in c_low for k in ["restriction", "limit", "minute", "ramp", "conditioning"]):
+            restriction_flag = True
+            restriction_min_adj = -5.5
+
+    # Environment, Pace, B2B & Location multipliers
+    expected_margin = game_info["spread"]
+    expected_total = game_info["total"]
+    lg_avg_pace = float(ts_df["PACE"].mean())
+    expected_game_pace = 0.5 * (float(p_row["PACE"]) + float(o_row["PACE"]))
+    pace_mult = float(np.clip(expected_game_pace / lg_avg_pace, 0.93, 1.07))
+    implied_team_pts = (expected_total / 2.0) - (expected_margin / 2.0)
+    pts_env_ratio = float(np.clip(implied_team_pts / float(p_row["TEAM_PPG"]), 0.90, 1.10))
+    env_mult = 0.30 * pace_mult + 0.70 * pts_env_ratio
+
+    team_games_dates = reg_df[reg_df["team_abbreviation"] == p_team]["GAME_DT"].drop_duplicates().sort_values()
+    is_b2b = ((game_info["game_date"] - team_games_dates.iloc[-1].normalize()).days == 1) if not team_games_dates.empty else False
+    b2b_mult = 0.975 if is_b2b else 1.0
+
+    loc_str = "HOME" if game_info["home"] else "AWAY"
+    loc_mult = 1.0
+    if "home_away" in player_full_hist.columns:
+        sub_loc = player_full_hist[player_full_hist["home_away"].astype(str).str.lower() == loc_str.lower()]
+        if len(sub_loc) >= 15:
+            all_pra_m = (player_full_hist["PRA"] / player_full_hist["MIN_NUM"]).mean()
+            loc_pra_m = (sub_loc["PRA"] / sub_loc["MIN_NUM"]).mean()
+            raw_loc_mult = float(np.clip(loc_pra_m / max(all_pra_m, 0.05), 0.94, 1.06))
+            loc_mult = 1.0 + 0.50 * (raw_loc_mult - 1.0)
+
+    # Automatic Teammate OUT On/Off Adjustments
+    core_stats = ["PTS", "REB", "AST", "FG3M", "TOV", "BLK", "STL", "FGA", "FG3A"]
+    stat_on_off = {s: 1.0 for s in core_stats}
+    combined_min_delta = 0.0
+    combined_usg_delta = 0.0
+    on_off_notes = []
+    p_tg = player_df[player_df["team_abbreviation"] == p_team]
+
+    auto_out_teammates = [
+        inj["name"] for inj in team_injuries
+        if inj["name"] != player_name and any(k in inj["status"].lower() for k in ["out", "suspend", "inactive", "doubtful"])
+    ]
+    for tm_full in auto_out_teammates:
+        tm_df = reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] == tm_full)]
+        if not tm_df.empty:
+            tm_games = set(tm_df["game_id"].unique())
+            usg_weight = float(np.clip(float(tm_df["USG_PCT"].mean()) / 22.0, 0.30, 1.0))
+            off_g = p_tg[~p_tg["game_id"].isin(tm_games)]
+            on_g = p_tg[p_tg["game_id"].isin(tm_games)]
+            if len(off_g) >= 3 and len(on_g) >= 3:
+                w = min(1.0, len(off_g) / 14.0) * usg_weight
+                combined_min_delta += (off_g["MIN_NUM"].mean() - on_g["MIN_NUM"].mean()) * w
+                combined_usg_delta += (off_g["USG_PCT"].mean() - on_g["USG_PCT"].mean()) * w
+                for s in core_stats:
+                    on_s = (on_g[s] / on_g["MIN_NUM"]).mean()
+                    off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
+                    stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.93, 1.09))
+                on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
+
+    if combined_min_delta > 2.5:
+        for s in core_stats:
+            if stat_on_off[s] > 1.0:
+                stat_on_off[s] = 1.0 + 0.65 * (stat_on_off[s] - 1.0)
+
+    combined_min_delta = float(np.clip(combined_min_delta, -3.5, 6.5))
+    ewma_min = float(player_df["MIN_NUM"].ewm(span=12, adjust=False).mean().iloc[-1])
+    proj_min = max(8.0, round((ewma_min + combined_min_delta + restriction_min_adj) * 2) / 2)
+    l10_usg = float(player_df["USG_PCT"].tail(10).mean())
+    proj_usg = float(np.clip(l10_usg + combined_usg_delta, 8.0, 45.0))
+
+    # Matchup & Positional DvP Multipliers
+    dvp_sub = dvp_df[(dvp_df["OPP_TEAM"] == o_clean) & (dvp_df["ARCHETYPE"] == p_arch)]
+    dvp_m = {s: float(dvp_sub[f"{s}_DVP_MULT"].iloc[0]) if not dvp_sub.empty else 1.0 for s in core_stats}
+    rk_mults = {
+        "PTS": 1.0 + ((int(o_row["DEF_RANK"]) - 15.5) / 14.5) * 0.025,
+        "REB": 1.0 + ((int(o_row["REB_RANK"]) - 15.5) / 14.5) * 0.040,
+        "AST": 1.0 + ((int(o_row["AST_RANK"]) - 15.5) / 14.5) * 0.040,
+        "FG3M": 1.0 + ((int(o_row["FG3_RANK"]) - 15.5) / 14.5) * 0.045,
+        "TOV": 1.0 + ((int(o_row["TOV_RANK"]) - 15.5) / 14.5) * 0.040,
+        "BLK": 1.0 + ((int(o_row["BLK_RANK"]) - 15.5) / 14.5) * 0.040,
+        "STL": 1.0 + ((int(o_row["STL_RANK"]) - 15.5) / 14.5) * 0.040,
+        "FGA": 1.0 + ((int(o_row["FGA_RANK"]) - 15.5) / 14.5) * 0.030,
+        "FG3A": 1.0 + ((int(o_row["FG3A_RANK"]) - 15.5) / 14.5) * 0.040,
+    }
+    base_context = env_mult * loc_mult * b2b_mult
+    ctx_power = {"PTS": 1.0, "REB": 0.5, "AST": 0.8, "FG3M": 1.0, "TOV": 0.7, "BLK": 0.4, "STL": 0.6, "FGA": 0.9, "FG3A": 0.9}
+    stat_mults = {
+        s: (base_context ** ctx_power[s]) * stat_on_off[s] * (0.5 * rk_mults[s] + 0.5 * dvp_m[s])
+        for s in core_stats
+    }
+
+    # Monte Carlo Joint Simulation
+    rng = np.random.default_rng(seed=seed)
+    hist_min_sd = float(np.clip(player_df["MIN_NUM"].tail(20).std(), 2.2, 5.5))
+    blowout_prob = float(np.clip((abs(expected_margin) - 8.5) * 0.018, 0.02, 0.25))
+    ot_prob = 0.0 if restriction_flag else float(np.clip(0.06 - abs(expected_margin) * 0.003, 0.01, 0.06))
+    regime = rng.choice([0, 1, 2], size=n_sims, p=[1.0 - blowout_prob - ot_prob, blowout_prob, ot_prob])
+    t_mins = np.clip(
+        np.where(regime == 0, rng.normal(proj_min, hist_min_sd, n_sims),
+        np.where(regime == 1, rng.normal(proj_min - 5.5, 2.5, n_sims), rng.normal(proj_min + 4.5, 1.5, n_sims))),
+        4.0, 53.0
+    )
+
+    eb_weight = len(player_df) / (len(player_df) + 12.0)
+    rates_df, proj_rates, dispersion_r = pd.DataFrame(), {}, {}
+    for stat in core_stats:
+        per_min_curr = player_df[stat] / player_df["MIN_NUM"]
+        per_min_hist = player_full_hist[stat] / player_full_hist["MIN_NUM"]
+        rates_df[stat] = per_min_curr
+        if len(per_min_hist) >= 10:
+            cap_90 = float(np.percentile(per_min_hist, 90))
+            per_min_curr_clean = np.minimum(per_min_curr, max(cap_90, float(per_min_hist.mean()) * 1.25))
+        else:
+            per_min_curr_clean = per_min_curr
+
+        ewma_curr = float(pd.Series(per_min_curr_clean).ewm(span=12, adjust=False).mean().iloc[-1])
+        base_prior = float(per_min_hist.mean()) if not per_min_hist.empty else ewma_curr
+        blended_rate = (eb_weight * ewma_curr) + ((1.0 - eb_weight) * base_prior)
+        proj_rates[stat] = max(0.001, blended_rate * stat_mults[stat])
+
+        r36 = per_min_hist * 36.0 if len(per_min_hist) >= 12 else per_min_curr * 36.0
+        m36 = max(0.25, float(r36.mean()))
+        v36 = max(m36 * 1.20, float(r36.var()))
+        dispersion_r[stat] = float(np.clip((m36 ** 2) / (v36 - m36), 1.2, 60.0))
+
+    clean_rates = rates_df[player_df["MIN_NUM"] >= 15.0] if len(rates_df[player_df["MIN_NUM"] >= 15.0]) >= 10 else rates_df
+    corr_mat = clean_rates[core_stats].corr().fillna(0).to_numpy(copy=True)
+    np.fill_diagonal(corr_mat, 1.0)
+    eigvals, eigvecs = np.linalg.eigh(corr_mat)
+    corr_mat = eigvecs @ np.diag(np.maximum(eigvals, 1e-4)) @ eigvecs.T
+    u_corr = norm.cdf(rng.multivariate_normal(np.zeros(len(core_stats)), corr_mat, size=n_sims))
+
+    sim_stats = {
+        stat: nbinom.ppf(u_corr[:, i], dispersion_r[stat], dispersion_r[stat] / (dispersion_r[stat] + np.maximum(0.02, t_mins * proj_rates[stat])))
+        for i, stat in enumerate(core_stats)
+    }
+
+    sims_by_code = {
+        "PTS": sim_stats["PTS"],
+        "REB": sim_stats["REB"],
+        "AST": sim_stats["AST"],
+        "PRA": sim_stats["PTS"] + sim_stats["REB"] + sim_stats["AST"],
+        "RA": sim_stats["REB"] + sim_stats["AST"],
+        "3PM": sim_stats["FG3M"],
+        "TOV": sim_stats["TOV"],
+        "BLK": sim_stats["BLK"],
+        "STL": sim_stats["STL"],
+        "FGA": sim_stats["FGA"],
+        "3PA": sim_stats["FG3A"],
+        "FPTS": (
+            sim_stats["PTS"] * 1.0 + sim_stats["REB"] * 1.2 + sim_stats["AST"] * 1.5
+            + sim_stats["BLK"] * 3.0 + sim_stats["STL"] * 3.0 - sim_stats["TOV"] * 1.0
+        ),
+    }
+
+    return {
+        "player_name": player_name,
+        "team": p_team,
+        "opp": o_clean,
+        "arch": p_arch,
+        "loc": loc_str,
+        "matchup": game_info["matchup"],
+        "date_label": game_info["date_label"],
+        "gp": len(player_df),
+        "proj_min": proj_min,
+        "ewma_min": ewma_min,
+        "min_delta": combined_min_delta,
+        "proj_usg": proj_usg,
+        "usg_delta": combined_usg_delta,
+        "expected_pace": expected_game_pace,
+        "implied_team_pts": implied_team_pts,
+        "is_b2b": is_b2b,
+        "expected_margin": expected_margin,
+        "o_row": o_row.to_dict(),
+        "dvp_m": dvp_m,
+        "on_off_notes": on_off_notes,
+        "restriction_flag": restriction_flag,
+        "player_df": player_df,
+        "sims_by_code": sims_by_code,
+    }
+
+
+def build_statistical_evidence(sim_res: dict, stat_code: str, line_val: float, direction: str, win_prob: float, proj_mean: float, proj_med: int, p25: float, p75: float) -> str:
+    """Generates a plain-text research explanation detailing the statistical reasoning behind an Over/Under lean."""
+    p_name = sim_res["player_name"]
+    opp = sim_res["opp"]
+    arch = sim_res["arch"]
+    p_df = sim_res["player_df"]
+
+    col_lookup = {
+        "PTS": "PTS", "REB": "REB", "AST": "AST", "PRA": "PRA", "RA": "RA",
+        "3PM": "FG3M", "TOV": "TOV", "BLK": "BLK", "STL": "STL", "FGA": "FGA",
+        "3PA": "FG3A", "FPTS": "FPTS",
+    }
+    label_lookup = {
+        "PTS": "Points", "REB": "Rebounds", "AST": "Assists", "PRA": "Points + Rebounds + Assists",
+        "RA": "Rebounds + Assists", "3PM": "3-Pointers Made", "TOV": "Turnovers",
+        "BLK": "Blocks", "STL": "Steals", "FGA": "FG Attempts", "3PA": "3PT Attempts", "FPTS": "Fantasy Score",
+    }
+    stat_col = col_lookup[stat_code]
+    stat_label = label_lookup[stat_code]
+
+    l10 = p_df[stat_col].tail(10)
+    l10_avg = float(l10.mean())
+    szn_avg = float(p_df[stat_col].mean())
+    l10_hits = int((l10 > line_val).sum()) if direction == "OVER" else int((l10 < line_val).sum())
+    l10_len = len(l10)
+
+    diff = proj_mean - line_val
+    o_row = sim_res["o_row"]
+    dvp_m = sim_res["dvp_m"]
+
+    # Rank & DvP context specific to the stat category
+    rank_map = {
+        "PTS": ("DEF_RANK", "scoring defense", "PTS"),
+        "PRA": ("DEF_RANK", "overall defense", "PTS"),
+        "REB": ("REB_RANK", "rebounding defense", "REB"),
+        "RA": ("REB_RANK", "rebounding defense", "REB"),
+        "AST": ("AST_RANK", "assist defense", "AST"),
+        "3PM": ("FG3_RANK", "3-point defense", "FG3M"),
+        "TOV": ("TOV_RANK", "forced-turnover rate", "TOV"),
+        "BLK": ("BLK_RANK", "shot-blocking defense", "BLK"),
+        "STL": ("STL_RANK", "steal/ball-security defense", "STL"),
+        "FGA": ("FGA_RANK", "shot-volume defense", "FGA"),
+        "3PA": ("FG3A_RANK", "3PT attempt defense", "FG3A"),
+        "FPTS": ("DEF_RANK", "overall defense", "PTS"),
+    }
+    rk_col, rk_desc, dvp_key = rank_map[stat_code]
+    opp_rk = int(o_row[rk_col])
+    dvp_mult = dvp_m.get(dvp_key, 1.0)
+
+    # Sentence 1: Core simulation edge & distribution
+    s1 = (
+        f"Across 10,000 Monte Carlo trials, {p_name} clears {direction} {line_val} {stat_label} in {win_prob:.1f}% of outcomes, "
+        f"projecting to a mean of {proj_mean:.2f} (median {proj_med}, {diff:+.2f} vs. the posted line) with a 25th–75th percentile core range of {int(p25)}–{int(p75)}."
+    )
+
+    # Sentence 2: Recent form & historical hit-rate evidence
+    s2 = (
+        f"Over his last {l10_len} games, {p_name} is averaging {l10_avg:.1f} {stat_code} (season average: {szn_avg:.1f}) and has gone {direction.lower()} {line_val} "
+        f"in {l10_hits} of {l10_len} contests ({(l10_hits / max(l10_len, 1)) * 100:.0f}%), backed by an EWMA baseline of {sim_res['ewma_min']:.1f} minutes."
+    )
+
+    # Sentence 3: Matchup, pace, DvP & rotation drivers
+    drivers = []
+    if abs(sim_res["min_delta"]) >= 0.8 or sim_res["on_off_notes"]:
+        note_str = ", ".join(sim_res["on_off_notes"]) if sim_res["on_off_notes"] else "rotation shift"
+        drivers.append(f"projected minutes shift to {sim_res['proj_min']:.1f} min ({sim_res['min_delta']:+.1f}) and {sim_res['proj_usg']:.1f}% usage due to {note_str}")
+    else:
+        drivers.append(f"steady role projection of {sim_res['proj_min']:.1f} minutes and {sim_res['proj_usg']:.1f}% usage")
+
+    dvp_pct = (dvp_mult - 1.0) * 100.0
+    drivers.append(
+        f"matchup vs. {opp} (#{opp_rk} in {rk_desc}, {dvp_pct:+.1f}% positional DvP adjustment for {arch}s) in a {sim_res['expected_pace']:.1f}-pace environment ({sim_res['implied_team_pts']:.1f} implied team points)"
+    )
+
+    if sim_res["is_b2b"]:
+        drivers.append("a 2.5% back-to-back fatigue penalty")
+    if abs(sim_res["expected_margin"]) >= 9.5:
+        drivers.append(f"elevated blowout minutes variance (spread: {sim_res['expected_margin']:+.1f})")
+    if sim_res["restriction_flag"]:
+        drivers.append("an active minutes-restriction cap")
+
+    s3 = "Key drivers include " + "; ".join(drivers) + "."
+    return f"{s1} {s2} {s3}"
     #==========================================
 # 2. SIDEBAR CONTROLS
 # ==========================================
@@ -1422,17 +1761,7 @@ if st.session_state.active_page == "stats":
     render_hud_table(hit_df)
 
 
-    # Bottom Navigation Bar (4 Pages)
-    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
-    b_col1, b_col2, b_col3, b_col4 = st.columns(4)
-    with b_col1:
-        st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
-    with b_col2:
-        st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
-    with b_col3:
-        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
-    with b_col4:
-        st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
+   render_nav_bar(team_injuries)
 
 # ==========================================
 # PAGE 2: DEDICATED NEWS, INJURIES & IMPACT PAGE
@@ -1534,17 +1863,7 @@ elif st.session_state.active_page == "news":
             st.caption(f"No breaking ESPN headlines specifically tagged for {player_name}, {p_team}, or {o_clean} in the latest feed.")
 
     #
-   # Bottom Navigation Bar (4 Pages)
-    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
-    b_col1, b_col2, b_col3, b_col4 = st.columns(4)
-    with b_col1:
-        st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
-    with b_col2:
-        st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
-    with b_col3:
-        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
-    with b_col4:
-        st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
+   render_nav_bar(team_injuries)
 # ==========================================
 # PAGE 3: WALK-FORWARD BACKTESTING & CALIBRATION
 # ==========================================
@@ -1776,7 +2095,7 @@ elif st.session_state.active_page == "backtest":
             st.download_button("⬇️ Download CSV", log_df_saved.to_csv(index=False).encode("utf-8"), "nba_calibration_log.csv", "text/csv")
 
     
-    # Bottom Navigation Bar (4 Pages)
+ render_nav_bar(team_injuries)
 elif st.session_state.active_page == "fantasy":
     st.button("⬅️ 📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
     st.markdown(
@@ -1892,15 +2211,220 @@ elif st.session_state.active_page == "fantasy":
                 render_hud_table(pd.DataFrame(cat_rows))
             else:
                 st.info(f"No **{selected_stat_cat}** lines are posted on the board yet.")
-    # Bottom Navigation Bar (4 Pages)
-    inj_badge = f" ({len(team_injuries)})" if team_injuries else ""
-    b_col1, b_col2, b_col3, b_col4 = st.columns(4)
-    with b_col1:
-        st.button("📊 Stats & Projections", on_click=go_to_stats, use_container_width=True, disabled=(st.session_state.active_page == "stats"), key=f"{st.session_state.active_page}_nav1")
-    with b_col2:
-        st.button(f"📰 News & Injuries{inj_badge}", on_click=go_to_news, use_container_width=True, disabled=(st.session_state.active_page == "news"), key=f"{st.session_state.active_page}_nav2")
-    with b_col3:
-        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(st.session_state.active_page == "backtest"), key=f"{st.session_state.active_page}_nav3")
-    with b_col4:
-        st.button("🏆 Fantasy Projections", on_click=go_to_fantasy, use_container_width=True, disabled=(st.session_state.active_page == "fantasy"), key=f"{st.session_state.active_page}_nav4")
+    render_nav_bar(team_injuries)
 
+# ==========================================
+# PAGE 5: AUTOMATED HIGH-PROBABILITY PROP EDGE SCANNER (RESEARCH)
+# ==========================================
+elif st.session_state.active_page == "edges":
+    st.button("⬅️  📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_edge_back")
+    st.markdown(
+        """
+        <div style='background:linear-gradient(145deg, rgba(15, 23, 42, 0.92), rgba(9, 13, 26, 0.96));
+                    border:1px solid rgba(56, 189, 248, 0.35); border-left:4px solid #10b981;
+                    border-radius:12px; padding:18px 20px; margin-bottom:16px;
+                    box-shadow:0 4px 20px rgba(0,0,0,0.45);'>
+            <div style='font-family:Orbitron,sans-serif; font-size:20px; font-weight:800; color:#f8fafc;'>
+                ⚡ AUTOMATED SLATE EDGE SCANNER & EVIDENCE LOG
+            </div>
+            <div style='color:#94a3b8; font-size:13px; margin-top:4px;'>
+                Research Mode: Automatically simulates all active upcoming-slate players with posted lines and highlights projections exceeding your probability threshold, complete with plain-text statistical evidence.
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    dfs_props_map, feed_diag = get_live_dfs_prop_lines()
+
+    f1, f2, f3, f4 = st.columns([1.2, 1.1, 1.1, 1.0])
+    with f1:
+        min_prob_thresh = st.slider("Min Simulated Hit Probability (%)", min_value=55, max_value=80, value=62, step=1)
+    with f2:
+        dir_filter = st.selectbox("Direction Filter", ["Both (Over & Under)", "OVER Only", "UNDER Only"])
+    with f3:
+        stat_filter_opts = ["All Categories", "PTS", "PRA", "REB", "AST", "RA", "3PM", "TOV", "BLK", "STL", "FGA", "3PA", "FPTS"]
+        edge_stat_filter = st.selectbox("Stat Market Filter", stat_filter_opts, index=0)
+    with f4:
+        min_gp_filter = st.number_input("Min 2026-27 Games Played", min_value=5, max_value=50, value=10, step=1)
+
+    if not dfs_props_map:
+        st.warning(f"No live board lines are currently posted ({feed_diag}). Try refreshing the DFS board or check back closer to tip-off.")
+    else:
+        # Map normalized player names from the live board to exact names in reg_df
+        norm_to_reg_name = {
+            normalize_player_key(name): name
+            for name in reg_df["athlete_display_name"].dropna().unique()
+        }
+
+        matched_players = [
+            (norm_to_reg_name[p_norm], props)
+            for p_norm, props in dfs_props_map.items()
+            if p_norm in norm_to_reg_name
+        ]
+
+        code_to_sidebar_cat = {
+            "PTS": "Points", "REB": "Rebounds", "AST": "Assists", "PRA": "PRA",
+            "RA": "Reb + Ast", "3PM": "3-Pointers Made", "TOV": "Turnovers",
+            "BLK": "Blocks", "STL": "Steals", "FGA": "FG Attempted",
+            "3PA": "3PT Attempted", "FPTS": "Fantasy Score",
+        }
+
+        edge_candidates = []
+        with st.spinner(f"Scanning {len(matched_players)} active slate players across 10,000 Monte Carlo trials each..."):
+            for full_name, props_dict in matched_players:
+                sim_res = run_player_mc_core(
+                    player_name=full_name,
+                    reg_df=reg_df,
+                    hist_df=hist_df,
+                    ts_df=ts_df,
+                    dvp_df=dvp_df,
+                    slate=slate,
+                    injuries_map=injuries_map,
+                    n_sims=10000,
+                    seed=42,
+                )
+                if sim_res is None or sim_res["gp"] < min_gp_filter:
+                    continue
+
+                for s_code, line_val in props_dict.items():
+                    if edge_stat_filter != "All Categories" and s_code != edge_stat_filter:
+                        continue
+                    if s_code not in sim_res["sims_by_code"]:
+                        continue
+
+                    arr = sim_res["sims_by_code"][s_code]
+                    p_over = float(np.mean(arr > line_val) * 100.0)
+                    p_under = float(np.mean(arr < line_val) * 100.0)
+
+                    if p_over >= p_under:
+                        direction, win_prob = "OVER", p_over
+                    else:
+                        direction, win_prob = "UNDER", p_under
+
+                    if dir_filter == "OVER Only" and direction != "OVER":
+                        continue
+                    if dir_filter == "UNDER Only" and direction != "UNDER":
+                        continue
+                    if win_prob < float(min_prob_thresh):
+                        continue
+
+                    proj_mean = float(np.mean(arr))
+                    proj_med = int(np.median(arr))
+                    p25, p75 = np.percentile(arr, [25, 75])
+                    edge_pct = win_prob - 50.0
+
+                    evidence_text = build_statistical_evidence(
+                        sim_res=sim_res,
+                        stat_code=s_code,
+                        line_val=line_val,
+                        direction=direction,
+                        win_prob=win_prob,
+                        proj_mean=proj_mean,
+                        proj_med=proj_med,
+                        p25=p25,
+                        p75=p75,
+                    )
+
+                    edge_candidates.append({
+                        "Player": full_name,
+                        "Team": sim_res["team"],
+                        "Matchup": sim_res["matchup"],
+                        "Tip-Off": sim_res["date_label"],
+                        "Stat": s_code,
+                        "SidebarCat": code_to_sidebar_cat.get(s_code, "Points"),
+                        "Line": line_val,
+                        "Direction": direction,
+                        "Sim Prob %": round(win_prob, 1),
+                        "Edge vs 50%": round(edge_pct, 1),
+                        "Proj Mean": round(proj_mean, 2),
+                        "Proj Med": proj_med,
+                        "Diff vs Line": round(proj_mean - line_val, 2),
+                        "Proj Min": sim_res["proj_min"],
+                        "Evidence": evidence_text,
+                    })
+
+        edge_candidates.sort(key=lambda x: (x["Sim Prob %"], abs(x["Diff vs Line"])), reverse=True)
+
+        # Top Summary KPIs
+        over_cnt = sum(1 for x in edge_candidates if x["Direction"] == "OVER")
+        under_cnt = sum(1 for x in edge_candidates if x["Direction"] == "UNDER")
+        top_prob = edge_candidates[0]["Sim Prob %"] if edge_candidates else 0.0
+        avg_prob = float(np.mean([x["Sim Prob %"] for x in edge_candidates])) if edge_candidates else 0.0
+
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Flagged High-Prob Props", f"{len(edge_candidates)}", f"Threshold: ≥{min_prob_thresh}%")
+        k2.metric("Over / Under Split", f"{over_cnt} OVER / {under_cnt} UNDER")
+        k3.metric("Highest Sim Probability", f"{top_prob:.1f}%" if edge_candidates else "—")
+        k4.metric("Avg Flagged Hit Prob", f"{avg_prob:.1f}%" if edge_candidates else "—")
+
+        if not edge_candidates:
+            st.info(f"No props exceeded the {min_prob_thresh}% simulation threshold under your current filters. Lower the threshold slider to view closer leans.")
+        else:
+            # Exportable Research Table
+            export_df = pd.DataFrame([
+                {
+                    "Player": r["Player"],
+                    "Matchup": r["Matchup"],
+                    "Stat": r["Stat"],
+                    "Lean": f"{r['Direction']} {r['Line']}",
+                    "Sim Hit %": f"{r['Sim Prob %']:.1f}%",
+                    "Proj Mean": r["Proj Mean"],
+                    "Diff": f"{r['Diff vs Line']:+.2f}",
+                    "Proj Min": r["Proj Min"],
+                }
+                for r in edge_candidates
+            ])
+            with st.expander("📋 View Compact Summary Table & Export Research CSV", expanded=False):
+                render_hud_table(export_df)
+                full_csv_df = pd.DataFrame(edge_candidates).drop(columns=["SidebarCat"])
+                st.download_button(
+                    "⬇️ Download Full Edge & Evidence Research CSV",
+                    full_csv_df.to_csv(index=False).encode("utf-8"),
+                    "nba_slate_edges_research.csv",
+                    "text/csv",
+                )
+
+            st.markdown(f"### 🧠 Top Ranked Projections & Written Statistical Evidence ({len(edge_candidates)} Results)")
+
+            for idx, item in enumerate(edge_candidates[:30]):
+                is_over = item["Direction"] == "OVER"
+                accent_color = "#10b981" if is_over else "#fb7185"
+                badge_bg = "rgba(16, 185, 129, 0.16)" if is_over else "rgba(251, 113, 133, 0.16)"
+
+                st.markdown(
+                    f"""
+                    <div style="background:linear-gradient(145deg, rgba(15, 23, 42, 0.92), rgba(9, 13, 26, 0.96));
+                                border:1px solid rgba(56, 189, 248, 0.28); border-left:4px solid {accent_color};
+                                border-radius:12px; padding:16px 18px; margin-bottom:10px;
+                                box-shadow:0 4px 18px rgba(0,0,0,0.42);">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                            <div>
+                                <span style="font-family:Orbitron,sans-serif; font-size:16px; font-weight:700; color:#f8fafc;">
+                                    #{idx + 1} {item['Player']}
+                                </span>
+                                <span style="color:#94a3b8; font-size:12.5px; margin-left:8px;">
+                                    {item['Matchup']} • {item['Tip-Off']}
+                                </span>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:10px;">
+                                <span style="background:{badge_bg}; border:1px solid {accent_color}; color:{accent_color};
+                                             font-family:Orbitron,sans-serif; font-size:12px; font-weight:700;
+                                             padding:4px 10px; border-radius:8px;">
+                                    {item['Direction']} {item['Line']} {item['Stat']} — {item['Sim Prob %']:.1f}%
+                                </span>
+                                <span style="color:#cbd5e1; font-size:12.5px; font-weight:600;">
+                                    Proj: {item['Proj Mean']:.2f} ({item['Diff vs Line']:+.2f})
+                                </span>
+                            </div>
+                        </div>
+                        <div style="color:#e2e8f0; font-size:13.5px; line-height:1.62; background:rgba(6, 9, 19, 0.55);
+                                    padding:11px 14px; border-radius:8px; border:1px solid rgba(148, 163, 184, 0.14);">
+                            {item['Evidence']}
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+    render_nav_bar(team_injuries)
