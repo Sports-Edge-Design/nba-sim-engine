@@ -1378,30 +1378,32 @@ rk_mults = {
 }
 
 base_context = env_mult * loc_mult * b2b_mult
-ctx_power = {"PTS": 1.0, "REB": 0.5, "AST": 0.8, "FG3M": 1.0, "TOV": 0.7, "BLK": 0.4, "STL": 0.6, "FGA": 0.9, "FG3A": 0.9}
-stat_mults = {
-    s: (base_context ** ctx_power[s]) * stat_on_off[s] * (0.5 * rk_mults[s] + 0.5 * dvp_m[s])
-    for s in core_stats
-}
+ctx_power = {"PTS": 0.75, "REB": 0.45, "AST": 0.65, "FG3M": 0.75, "TOV": 0.55, "BLK": 0.35, "STL": 0.50, "FGA": 0.70, "FG3A": 0.70}
+stat_mults = {}
+for s in core_stats:
+    dvp_reg = 1.0 + 0.60 * (dvp_m[s] - 1.0)
+    raw_mult = (base_context ** ctx_power[s]) * stat_on_off[s] * (0.5 * rk_mults[s] + 0.5 * dvp_reg)
+    stat_mults[s] = float(np.clip(raw_mult, 0.90, 1.12))
 
 N_SIMS = 30000
 rng = np.random.default_rng(seed=42)
-foul_adj = {"Low": 0.0, "Medium": -1.2, "High": -2.8}[foul_trouble_risk]
-base_min = max(5.0, projected_minutes + foul_adj)
+foul_adj = {"Low": 0.0, "Medium": -0.6, "High": -1.5}[foul_trouble_risk]
+tight_game_boost = 1.2 if (abs(expected_margin) <= 4.5 and not restriction_flag) else 0.0
+base_min = max(5.0, projected_minutes + foul_adj + tight_game_boost)
 hist_min_sd = float(np.clip(player_df["MIN_NUM"].tail(20).std(), 2.2, 5.5)) if len(player_df) >= 5 else 2.5
 if restriction_flag:
     hist_min_sd = min(hist_min_sd, 2.2)
 
-blowout_prob = float(np.clip((abs(expected_margin) - 8.5) * 0.018, 0.02, 0.25))
-ot_prob = 0.0 if restriction_flag else float(np.clip(0.06 - abs(expected_margin) * 0.003, 0.01, 0.06))
+blowout_prob = float(np.clip((abs(expected_margin) - 10.5) * 0.016, 0.01, 0.20))
+ot_prob = 0.0 if restriction_flag else float(np.clip(0.065 - abs(expected_margin) * 0.003, 0.01, 0.065))
 regime = rng.choice([0, 1, 2], size=N_SIMS, p=[1.0 - blowout_prob - ot_prob, blowout_prob, ot_prob])
 t_mins = np.clip(
     np.where(regime == 0, rng.normal(base_min, hist_min_sd, N_SIMS),
-    np.where(regime == 1, rng.normal(base_min - 5.5, 2.5, N_SIMS), rng.normal(base_min + 4.5, 1.5, N_SIMS))),
+    np.where(regime == 1, rng.normal(base_min - 4.5, 2.5, N_SIMS), rng.normal(base_min + 4.8, 1.5, N_SIMS))),
     4.0, 53.0
 )
 
-# Empirical Bayes Shrinkage (k=12) + Winsorized Outlier Guard
+# Empirical Bayes Shrinkage (k=12) + Symmetric Winsorized Guard (10th to 92nd pct)
 n_curr_gp = len(player_df)
 eb_weight = n_curr_gp / (n_curr_gp + 12.0)
 
@@ -1412,12 +1414,13 @@ for stat in core_stats:
     rates_df[stat] = per_min_curr
 
     if len(per_min_hist) >= 10:
-        cap_90 = float(np.percentile(per_min_hist, 90))
-        per_min_curr_clean = np.minimum(per_min_curr, max(cap_90, float(per_min_hist.mean()) * 1.25))
+        floor_10 = float(np.percentile(per_min_hist, 10))
+        cap_92 = float(np.percentile(per_min_hist, 92))
+        per_min_curr_clean = np.clip(per_min_curr, floor_10, max(cap_92, float(per_min_hist.mean()) * 1.30))
     else:
         per_min_curr_clean = per_min_curr
 
-    ewma_curr = float(pd.Series(per_min_curr_clean).ewm(span=12, adjust=False).mean().iloc[-1])
+    ewma_curr = float(pd.Series(per_min_curr_clean).ewm(span=10, adjust=False).mean().iloc[-1])
     base_prior = float(per_min_hist.mean()) if not per_min_hist.empty else ewma_curr
     blended_rate = (eb_weight * ewma_curr) + ((1.0 - eb_weight) * base_prior)
 
@@ -1464,13 +1467,14 @@ p_sims = all_sims[stat_category]
 proj_mean = float(np.mean(p_sims))
 proj_med = int(np.median(p_sims))
 p25_stat, p75_stat = np.percentile(p_sims, [25, 75])
-above_prob = float(np.mean(p_sims > benchmark_value) * 100.0)
-below_prob = float(np.mean(p_sims < benchmark_value) * 100.0)
+
+non_push_denom = max(float(np.mean(p_sims != benchmark_value)), 1e-4)
+above_prob = float((np.mean(p_sims > benchmark_value) / non_push_denom) * 100.0)
+below_prob = float((np.mean(p_sims < benchmark_value) / non_push_denom) * 100.0)
 push_prob = float(np.mean(p_sims == benchmark_value) * 100.0)
 
 win_prob = max(above_prob, below_prob)
-prob_edge_vs_50 = win_prob - 50.0
-
+prob_edge_vs_50 = win_prob - 54.2
 # Futuristic HUD Header
 st.title("🏀 NBA MONTE CARLO ENGINE")
 matchup_display = game_info["matchup"] if override_opponent == "AUTO" else f"{p_team} vs {o_clean} (Override)"
