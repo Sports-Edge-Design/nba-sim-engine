@@ -780,6 +780,7 @@ def run_player_mc_core(
     injuries_map: dict,
     n_sims: int = 10000,
     seed: int = 42,
+    _engine_v: int = 2,
 ):
     """Runs the calibrated Monte Carlo engine for a single player using live schedule & injuries."""
     player_df = reg_df[reg_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
@@ -789,7 +790,7 @@ def run_player_mc_core(
     player_full_hist = hist_df[hist_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
     p_team = player_df["team_abbreviation"].iloc[-1]
     if p_team not in slate:
-        return None  # Only scan players with an upcoming scheduled game
+        return None
 
     game_info = slate[p_team]
     p_arch = player_df["ARCHETYPE"].iloc[-1]
@@ -817,21 +818,22 @@ def run_player_mc_core(
             return None
         if any(k in c_low for k in ["restriction", "limit", "minute", "ramp", "conditioning"]):
             restriction_flag = True
-            restriction_min_adj = -5.5
+            restriction_min_adj = -5.0
 
-    # Environment, Pace, B2B & Location multipliers
+    # Dampened Environment, Pace, B2B & Location Multipliers (prevents triple-counting)
     expected_margin = game_info["spread"]
     expected_total = game_info["total"]
     lg_avg_pace = float(ts_df["PACE"].mean())
     expected_game_pace = 0.5 * (float(p_row["PACE"]) + float(o_row["PACE"]))
-    pace_mult = float(np.clip(expected_game_pace / lg_avg_pace, 0.93, 1.07))
+    pace_mult = float(np.clip(expected_game_pace / lg_avg_pace, 0.95, 1.05))
     implied_team_pts = (expected_total / 2.0) - (expected_margin / 2.0)
-    pts_env_ratio = float(np.clip(implied_team_pts / float(p_row["TEAM_PPG"]), 0.90, 1.10))
-    env_mult = 0.30 * pace_mult + 0.70 * pts_env_ratio
+    raw_pts_env = float(np.clip(implied_team_pts / float(p_row["TEAM_PPG"]), 0.93, 1.07))
+    pts_env_ratio = 1.0 + 0.55 * (raw_pts_env - 1.0)
+    env_mult = 0.45 * pace_mult + 0.55 * pts_env_ratio
 
     team_games_dates = reg_df[reg_df["team_abbreviation"] == p_team]["GAME_DT"].drop_duplicates().sort_values()
     is_b2b = ((game_info["game_date"] - team_games_dates.iloc[-1].normalize()).days == 1) if not team_games_dates.empty else False
-    b2b_mult = 0.975 if is_b2b else 1.0
+    b2b_mult = 0.985 if is_b2b else 1.0
 
     loc_str = "HOME" if game_info["home"] else "AWAY"
     loc_mult = 1.0
@@ -840,8 +842,8 @@ def run_player_mc_core(
         if len(sub_loc) >= 15:
             all_pra_m = (player_full_hist["PRA"] / player_full_hist["MIN_NUM"]).mean()
             loc_pra_m = (sub_loc["PRA"] / sub_loc["MIN_NUM"]).mean()
-            raw_loc_mult = float(np.clip(loc_pra_m / max(all_pra_m, 0.05), 0.94, 1.06))
-            loc_mult = 1.0 + 0.50 * (raw_loc_mult - 1.0)
+            raw_loc_mult = float(np.clip(loc_pra_m / max(all_pra_m, 0.05), 0.95, 1.05))
+            loc_mult = 1.0 + 0.40 * (raw_loc_mult - 1.0)
 
     # Automatic Teammate OUT On/Off Adjustments
     core_stats = ["PTS", "REB", "AST", "FG3M", "TOV", "BLK", "STL", "FGA", "FG3A"]
@@ -869,7 +871,7 @@ def run_player_mc_core(
                 for s in core_stats:
                     on_s = (on_g[s] / on_g["MIN_NUM"]).mean()
                     off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
-                    stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.93, 1.09))
+                    stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.94, 1.09))
                 on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
 
     if combined_min_delta > 2.5:
@@ -877,54 +879,62 @@ def run_player_mc_core(
             if stat_on_off[s] > 1.0:
                 stat_on_off[s] = 1.0 + 0.65 * (stat_on_off[s] - 1.0)
 
-    combined_min_delta = float(np.clip(combined_min_delta, -3.5, 6.5))
+    combined_min_delta = float(np.clip(combined_min_delta, -3.0, 6.5))
     ewma_min = float(player_df["MIN_NUM"].ewm(span=12, adjust=False).mean().iloc[-1])
     proj_min = max(8.0, round((ewma_min + combined_min_delta + restriction_min_adj) * 2) / 2)
     l10_usg = float(player_df["USG_PCT"].tail(10).mean())
     proj_usg = float(np.clip(l10_usg + combined_usg_delta, 8.0, 45.0))
 
-    # Matchup & Positional DvP Multipliers
+    # Regressed Matchup & Positional DvP Multipliers (bounded to +/- 7% total)
     dvp_sub = dvp_df[(dvp_df["OPP_TEAM"] == o_clean) & (dvp_df["ARCHETYPE"] == p_arch)]
-    dvp_m = {s: float(dvp_sub[f"{s}_DVP_MULT"].iloc[0]) if not dvp_sub.empty else 1.0 for s in core_stats}
-    rk_mults = {
-        "PTS": 1.0 + ((int(o_row["DEF_RANK"]) - 15.5) / 14.5) * 0.025,
-        "REB": 1.0 + ((int(o_row["REB_RANK"]) - 15.5) / 14.5) * 0.040,
-        "AST": 1.0 + ((int(o_row["AST_RANK"]) - 15.5) / 14.5) * 0.040,
-        "FG3M": 1.0 + ((int(o_row["FG3_RANK"]) - 15.5) / 14.5) * 0.045,
-        "TOV": 1.0 + ((int(o_row["TOV_RANK"]) - 15.5) / 14.5) * 0.040,
-        "BLK": 1.0 + ((int(o_row["BLK_RANK"]) - 15.5) / 14.5) * 0.040,
-        "STL": 1.0 + ((int(o_row["STL_RANK"]) - 15.5) / 14.5) * 0.040,
-        "FGA": 1.0 + ((int(o_row["FGA_RANK"]) - 15.5) / 14.5) * 0.030,
-        "FG3A": 1.0 + ((int(o_row["FG3A_RANK"]) - 15.5) / 14.5) * 0.040,
-    }
-    base_context = env_mult * loc_mult * b2b_mult
-    ctx_power = {"PTS": 1.0, "REB": 0.5, "AST": 0.8, "FG3M": 1.0, "TOV": 0.7, "BLK": 0.4, "STL": 0.6, "FGA": 0.9, "FG3A": 0.9}
-    stat_mults = {
-        s: (base_context ** ctx_power[s]) * stat_on_off[s] * (0.5 * rk_mults[s] + 0.5 * dvp_m[s])
+    dvp_m = {
+        s: (1.0 + 0.55 * (float(dvp_sub[f"{s}_DVP_MULT"].iloc[0]) - 1.0)) if not dvp_sub.empty else 1.0
         for s in core_stats
     }
+    rk_mults = {
+        "PTS": 1.0 + ((int(o_row["DEF_RANK"]) - 15.5) / 14.5) * 0.020,
+        "REB": 1.0 + ((int(o_row["REB_RANK"]) - 15.5) / 14.5) * 0.030,
+        "AST": 1.0 + ((int(o_row["AST_RANK"]) - 15.5) / 14.5) * 0.030,
+        "FG3M": 1.0 + ((int(o_row["FG3_RANK"]) - 15.5) / 14.5) * 0.035,
+        "TOV": 1.0 + ((int(o_row["TOV_RANK"]) - 15.5) / 14.5) * 0.030,
+        "BLK": 1.0 + ((int(o_row["BLK_RANK"]) - 15.5) / 14.5) * 0.030,
+        "STL": 1.0 + ((int(o_row["STL_RANK"]) - 15.5) / 14.5) * 0.030,
+        "FGA": 1.0 + ((int(o_row["FGA_RANK"]) - 15.5) / 14.5) * 0.025,
+        "FG3A": 1.0 + ((int(o_row["FG3A_RANK"]) - 15.5) / 14.5) * 0.030,
+    }
+    base_context = env_mult * loc_mult * b2b_mult
+    ctx_power = {"PTS": 0.75, "REB": 0.45, "AST": 0.65, "FG3M": 0.75, "TOV": 0.55, "BLK": 0.35, "STL": 0.50, "FGA": 0.70, "FG3A": 0.70}
+    stat_mults = {}
+    for s in core_stats:
+        matchup_blend = 0.45 * rk_mults[s] + 0.55 * dvp_m[s]
+        raw_mult = (base_context ** ctx_power[s]) * matchup_blend
+        # Keep non-injury matchup/context swings within +/- 7.5% before teammate ON/OFF boosts
+        stat_mults[s] = float(np.clip(raw_mult, 0.925, 1.075)) * stat_on_off[s]
 
-    # Monte Carlo Joint Simulation
+    # Monte Carlo Joint Simulation (Mean-Preserving Minutes & Symmetric Winsorization)
     rng = np.random.default_rng(seed=seed)
-    hist_min_sd = float(np.clip(player_df["MIN_NUM"].tail(20).std(), 2.2, 5.5))
-    blowout_prob = float(np.clip((abs(expected_margin) - 8.5) * 0.018, 0.02, 0.25))
-    ot_prob = 0.0 if restriction_flag else float(np.clip(0.06 - abs(expected_margin) * 0.003, 0.01, 0.06))
+    hist_min_sd = float(np.clip(player_df["MIN_NUM"].tail(20).std(), 2.2, 5.2))
+    blowout_prob = float(np.clip((abs(expected_margin) - 10.5) * 0.014, 0.01, 0.16))
+    ot_prob = 0.0 if restriction_flag else float(np.clip(0.055 - abs(expected_margin) * 0.0025, 0.01, 0.055))
     regime = rng.choice([0, 1, 2], size=n_sims, p=[1.0 - blowout_prob - ot_prob, blowout_prob, ot_prob])
-    t_mins = np.clip(
+    t_mins_raw = np.clip(
         np.where(regime == 0, rng.normal(proj_min, hist_min_sd, n_sims),
-        np.where(regime == 1, rng.normal(proj_min - 5.5, 2.5, n_sims), rng.normal(proj_min + 4.5, 1.5, n_sims))),
-        4.0, 53.0
+        np.where(regime == 1, rng.normal(proj_min - 4.5, 2.2, n_sims), rng.normal(proj_min + 4.5, 1.5, n_sims))),
+        6.0, 53.0
     )
+    # Re-center simulated minutes to proj_min so blowout tail risk adds variance without dragging the mean down
+    t_mins = np.clip(t_mins_raw + (proj_min - float(t_mins_raw.mean())), 6.0, 53.0)
 
-    eb_weight = len(player_df) / (len(player_df) + 12.0)
+    eb_weight = len(player_df) / (len(player_df) + 10.0)
     rates_df, proj_rates, dispersion_r = pd.DataFrame(), {}, {}
     for stat in core_stats:
         per_min_curr = player_df[stat] / player_df["MIN_NUM"]
         per_min_hist = player_full_hist[stat] / player_full_hist["MIN_NUM"]
         rates_df[stat] = per_min_curr
         if len(per_min_hist) >= 10:
-            cap_90 = float(np.percentile(per_min_hist, 90))
-            per_min_curr_clean = np.minimum(per_min_curr, max(cap_90, float(per_min_hist.mean()) * 1.25))
+            low_10 = float(np.percentile(per_min_hist, 10))
+            high_92 = float(np.percentile(per_min_hist, 92))
+            per_min_curr_clean = np.clip(per_min_curr, low_10, max(high_92, float(per_min_hist.mean()) * 1.25))
         else:
             per_min_curr_clean = per_min_curr
 
