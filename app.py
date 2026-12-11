@@ -672,7 +672,7 @@ def get_live_dfs_prop_lines():
                     if p_name and line_score is not None:
                         props_map.setdefault(p_name, {}).setdefault(stat_type, float(line_score))
                 if props_map:
-                break
+                    break
         except Exception as e:
             diagnostics.append(f"{pp_host}: {type(e).__name__}")
 
