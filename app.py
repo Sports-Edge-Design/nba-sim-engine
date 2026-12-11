@@ -2095,7 +2095,7 @@ elif st.session_state.active_page == "backtest":
             st.download_button("⬇️ Download CSV", log_df_saved.to_csv(index=False).encode("utf-8"), "nba_calibration_log.csv", "text/csv")
 
     
-render_nav_bar(team_injuries)
+    render_nav_bar(team_injuries)
 elif st.session_state.active_page == "fantasy":
     st.button("⬅️ 📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
     st.markdown(
