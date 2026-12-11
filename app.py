@@ -767,7 +767,7 @@ def render_nav_bar(team_injuries):
     with b3:
         st.button("🏆 Slate Lines", on_click=go_to_fantasy, use_container_width=True, disabled=(cur == "fantasy"), key=f"{cur}_nav3")
     with b4:
-        st.button("⚡ Slate Edges", on_click=go_to_edges, use_container_width=True, disabled=(cur == "edges"), key=f"{cur}_nav4")
+        st.button("⚡ Top Picks", on_click=go_to_edges, use_container_width=True, disabled=(cur == "edges"), key=f"{cur}_nav4")
 
 @st.cache_data(ttl=600, show_spinner=False)
 def run_player_mc_core(
@@ -2125,7 +2125,7 @@ elif st.session_state.active_page == "edges":
                     border-radius:12px; padding:18px 20px; margin-bottom:16px;
                     box-shadow:0 4px 20px rgba(0,0,0,0.45);'>
             <div style='font-family:Orbitron,sans-serif; font-size:20px; font-weight:800; color:#f8fafc;'>
-                ⚡ AUTOMATED SLATE EDGE SCANNER & EVIDENCE LOG
+                ⚡ AUTOMATED TOP PICKS SCANNER & EVIDENCE LOG
             </div>
             <div style='color:#94a3b8; font-size:13px; margin-top:4px;'>
                 Research Mode: Automatically simulates all active upcoming-slate players with posted lines and highlights projections exceeding your probability threshold, complete with plain-text statistical evidence.
@@ -2422,4 +2422,4 @@ elif st.session_state.active_page == "edges":
             m3.metric("Over / Under Split", f"{over_pct:.0f}% / {100 - over_pct:.0f}%")
             m4.metric("Brier Score", f"{brier:.4f}", "< 0.250 beats coin flip", delta_color="inverse")
     else:
-        st.caption("No pre-game edges logged yet. Run your Slate Edges scan and click 'Snapshot Top Edges Before Tip-Off' to begin tracking.")
+        st.caption("No pre-game edges logged yet. Run your Top Picks scan and click 'Snapshot Top Edges Before Tip-Off' to begin tracking.")
