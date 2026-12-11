@@ -2245,8 +2245,14 @@ elif st.session_state.active_page == "edges":
     with f3:
         stat_filter_opts = ["All Categories", "PTS", "PRA", "REB", "AST", "RA", "3PM", "TOV", "BLK", "STL", "FGA", "3PA", "FPTS"]
         edge_stat_filter = st.selectbox("Stat Market Filter", stat_filter_opts, index=0)
-    with f4:
+  with f4:
         min_gp_filter = st.number_input("Min 2026-27 Games Played", min_value=5, max_value=50, value=10, step=1)
+
+    standard_only = st.checkbox(
+        "Standard Lines Only (Exclude Extreme Tail Lines)",
+        value=True,
+        key="edge_standard_only",
+    )
 
     if not dfs_props_map:
         st.warning(f"No live board lines are currently posted ({feed_diag}). Try refreshing the DFS board or check back closer to tip-off.")
@@ -2292,7 +2298,8 @@ elif st.session_state.active_page == "edges":
                         continue
                     if s_code not in sim_res["sims_by_code"]:
                         continue
-
+                    if standard_only and s_code in ("BLK", "STL", "3PM", "TOV") and float(line_val) >= 1.5:
+                        continue
                     arr = sim_res["sims_by_code"][s_code]
                     p_over = float(np.mean(arr > line_val) * 100.0)
                     p_under = float(np.mean(arr < line_val) * 100.0)
@@ -2306,9 +2313,10 @@ elif st.session_state.active_page == "edges":
                         continue
                     if dir_filter == "UNDER Only" and direction != "UNDER":
                         continue
-                    if win_prob < float(min_prob_thresh):
+                   if win_prob < float(min_prob_thresh):
                         continue
-
+                    if standard_only and win_prob > 88.0:
+                        continue
                     proj_mean = float(np.mean(arr))
                     proj_med = int(np.median(arr))
                     p25, p75 = np.percentile(arr, [25, 75])
