@@ -2245,7 +2245,7 @@ elif st.session_state.active_page == "edges":
     with f3:
         stat_filter_opts = ["All Categories", "PTS", "PRA", "REB", "AST", "RA", "3PM", "TOV", "BLK", "STL", "FGA", "3PA", "FPTS"]
         edge_stat_filter = st.selectbox("Stat Market Filter", stat_filter_opts, index=0)
-  with f4:
+    with f4:
         min_gp_filter = st.number_input("Min 2026-27 Games Played", min_value=5, max_value=50, value=10, step=1)
 
     standard_only = st.checkbox(
