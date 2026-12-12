@@ -2350,3 +2350,120 @@ elif st.session_state.active_page == "edges":
                 st.success(f"Saved {len(new_rows)} pre-game edges! Open Backtest & Calibration after tonight's games finish to auto-grade.")
 
     render_nav_bar(team_injuries)
+ elif st.session_state.active_page == "fantasy":
+     st.button("⬅️ 📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
+     st.markdown(
+        """
+        <div class='hud-panel' style='padding: 20px; border-left: 4px solid #f59e0b; margin-bottom: 18px;'>
+            <div style='font-family:Orbitron; font-size:20px; font-weight:800; color:#f8fafc;'>
+                🎯 UPCOMING GAME PLAYER LINES
+            </div>
+            <div style='color:#94a3b8; font-size:13px; margin-top:4px;'>
+                Search any NBA player on the upcoming slate to view live platform lines (PTS, PRA, REB, AST, RA, 3PM, TOV, BLK, STL, FGA, 3PA, FPTS).
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    dfs_props_map, feed_diag = get_live_dfs_prop_lines()
+    name_col = "athlete_display_name" if "athlete_display_name" in reg_df.columns else "PLAYER_NAME"
+    local_names = set(reg_df[name_col].dropna().unique()) if not reg_df.empty and name_col in reg_df.columns else set()
+    board_names = {name.title() for name in dfs_props_map.keys()}
+    all_searchable_players = sorted(list(board_names)) if board_names else sorted(list(local_names))
+
+    if not all_searchable_players:
+        st.warning("No player data loaded yet. Check your Parquet data source or internet connection.")
+    else:
+        default_idx = all_searchable_players.index("Amen Thompson") if "Amen Thompson" in all_searchable_players else 0
+        stat_categories = ["All Categories", "PTS", "PRA", "REB", "AST", "RA", "3PM", "TOV", "BLK", "STL", "FGA", "3PA", "FPTS"]
+
+        search_col1, search_col2, search_col3 = st.columns([2, 1.2, 1])
+        with search_col1:
+            selected_fantasy_player = st.selectbox(
+                "🔍 Search Any NBA Player (Type Name to Filter)",
+                options=all_searchable_players,
+                index=default_idx,
+                key="fantasy_player_search_box",
+            )
+        with search_col2:
+            selected_stat_cat = st.selectbox(
+                "📊 Stat Category (Board Filter)",
+                options=stat_categories,
+                index=0,
+                key="fantasy_stat_cat_filter",
+            )
+        with search_col3:
+            st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+            if st.button("🔄 Refresh Live Lines", use_container_width=True):
+                get_live_dfs_prop_lines.clear()
+                st.rerun()
+
+        st.caption(
+            f"📡 Live Board Status: {len(dfs_props_map)} players active on board ({feed_diag})"
+            if dfs_props_map
+            else f"📡 Live Board Status: 0 active lines returned — Diagnostics: {feed_diag}"
+        )
+
+        import re
+        p_key = re.sub(r"\s+", " ", re.sub(r"\s+(jr|sr|ii|iii|iv)$", "", re.sub(r"[.\'\-]", "", selected_fantasy_player.strip().lower()))).strip()
+        player_props = dfs_props_map.get(p_key, {})
+
+        if player_props:
+            st.markdown(f"### 🎯 Live Upcoming Game Lines — **{selected_fantasy_player}**")
+
+            m1, m2, m3, m4, m5, m6 = st.columns(6)
+            m1.metric("PTS", player_props.get("PTS", "—"))
+            m2.metric("PRA", player_props.get("PRA", "—"))
+            m3.metric("REB", player_props.get("REB", "—"))
+            m4.metric("AST", player_props.get("AST", "—"))
+            m5.metric("REB+AST", player_props.get("RA", "—"))
+            m6.metric("3PM", player_props.get("3PM", "—"))
+
+            m7, m8, m9, m10, m11, m12 = st.columns(6)
+            m7.metric("TOV", player_props.get("TOV", "—"))
+            m8.metric("BLK", player_props.get("BLK", "—"))
+            m9.metric("STL", player_props.get("STL", "—"))
+            m10.metric("FGA", player_props.get("FGA", "—"))
+            m11.metric("3PA", player_props.get("3PA", "—"))
+            m12.metric("FANTASY SCORE", player_props.get("FPTS", "—"))
+
+            line_row = {
+                "PLAYER": selected_fantasy_player,
+                "PTS": player_props.get("PTS", "—"),
+                "PRA": player_props.get("PRA", "—"),
+                "REB": player_props.get("REB", "—"),
+                "AST": player_props.get("AST", "—"),
+                "RA": player_props.get("RA", "—"),
+                "3PM": player_props.get("3PM", "—"),
+                "TOV": player_props.get("TOV", "—"),
+                "BLK": player_props.get("BLK", "—"),
+                "STL": player_props.get("STL", "—"),
+                "FGA": player_props.get("FGA", "—"),
+                "3PA": player_props.get("3PA", "—"),
+                "FANTASY SCORE": player_props.get("FPTS", "—"),
+            }
+            render_hud_table(pd.DataFrame([line_row]))
+        else:
+            st.info(f"No upcoming game lines are currently posted on the board for **{selected_fantasy_player}**.")
+
+        # Optional Slate-Wide Stat Category View
+        if selected_stat_cat != "All Categories" and dfs_props_map:
+            cat_rows = []
+            for p_name, p_stats in sorted(dfs_props_map.items()):
+                if selected_stat_cat in p_stats:
+                    cat_rows.append({
+                        "PLAYER": p_name.title(),
+                        selected_stat_cat: p_stats[selected_stat_cat],
+                        "PTS": p_stats.get("PTS", "—"),
+                        "REB": p_stats.get("REB", "—"),
+                        "AST": p_stats.get("AST", "—"),
+                        "FANTASY SCORE": p_stats.get("FPTS", "—"),
+                    })
+            st.markdown(f"#### 📋 Active Slate Players with **{selected_stat_cat}** Lines ({len(cat_rows)})")
+            if cat_rows:
+                render_hud_table(pd.DataFrame(cat_rows))
+            else:
+                st.info(f"No **{selected_stat_cat}** lines are posted on the board yet.")
+
+    render_nav_bar(team_injuries)
