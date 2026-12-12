@@ -2104,31 +2104,39 @@ elif st.session_state.active_page == "backtest":
             bucket_df["Hits"] = bucket_df["Hits"].astype(int)
             render_hud_table(bucket_df)
 
-        edited_cal = st.data_editor(
-            cal_df,
-            num_rows="dynamic",
-            use_container_width=True,
-            key="live_cal_editor",
-            column_config={
-                "result": st.column_config.SelectboxColumn(
-                    "Result (1=Hit, 0=Miss)",
-                    options=["", "1", "0", "PUSH"],
-                    default="",
-                )
-            },
+        display_cal = cal_df.copy()
+        display_cal["win_prob"] = display_cal["win_prob"].apply(lambda x: f"{float(x):.1f}%")
+        display_cal["result"] = display_cal["result"].astype(str).replace(
+            {"1": "✅ HIT", "1.0": "✅ HIT", "0": "❌ MISS", "0.0": "❌ MISS", "PUSH": "➖ PUSH", "": "⏳ PENDING", "nan": "⏳ PENDING", "None": "⏳ PENDING"}
         )
-        c_save, c_dl = st.columns(2)
-        with c_save:
+        display_cal.columns = ["DATE", "MATCHUP", "PLAYER", "MARKET", "PICK", "LINE", "WIN PROB", "STATUS"]
+
+        render_hud_table(display_cal)
+
+        with st.expander("✏️ Manual Grade / Edit Rows"):
+            edited_cal = st.data_editor(
+                cal_df,
+                num_rows="dynamic",
+                use_container_width=True,
+                key="live_cal_editor",
+                column_config={
+                    "result": st.column_config.SelectboxColumn(
+                        "Result (1=Hit, 0=Miss)",
+                        options=["", "1", "0", "PUSH"],
+                        default="",
+                    )
+                },
+            )
             if st.button("💾 Save Graded Results", key="save_cal_btn"):
                 edited_cal.to_csv(LOG_FILE, index=False)
                 st.success("Saved graded results to calibration_log.csv!")
-        with c_dl:
-            st.download_button(
-                "⬇️ Export Calibration Log CSV",
-                edited_cal.to_csv(index=False).encode("utf-8"),
-                "calibration_log.csv",
-                "text/csv",
-                key="dl_cal_csv",
+
+        st.download_button(
+            "⬇️ Export Calibration Log CSV",
+            data=cal_df.to_csv(index=False),
+            file_name="nba_sim_calibration_log.csv",
+            mime="text/csv",
+            key="dl_cal_btn",
             )
         render_nav_bar(team_injuries)
        # ==========================================
