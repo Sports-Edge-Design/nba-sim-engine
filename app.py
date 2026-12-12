@@ -2107,7 +2107,7 @@ elif st.session_state.active_page == "backtest":
         display_cal = cal_df.copy()
         display_cal["win_prob"] = display_cal["win_prob"].apply(lambda x: f"{float(x):.1f}%")
         display_cal["result"] = display_cal["result"].astype(str).replace(
-            {"1": "✅ HIT", "1.0": "✅ HIT", "0": "❌ MISS", "0.0": "❌ MISS", "PUSH": "➖ PUSH", "": "⏳ PENDING", "nan": "⏳ PENDING", "None": "⏳ PENDING"}
+            {"1": "✅ HIT", "1.0": "✅ HIT", "0": "❌ MISS", "0.0": "❌ MISS", "PUSH": "➖ PUSH", "": "⏳ PENDING", "Hit, Miss": "⏳ PENDING", "None": "⏳ PENDING"}
         )
         display_cal.columns = ["DATE", "MATCHUP", "PLAYER", "MARKET", "PICK", "LINE", "WIN PROB", "STATUS"]
 
