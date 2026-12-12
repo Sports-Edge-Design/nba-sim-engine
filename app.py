@@ -2103,6 +2103,8 @@ elif st.session_state.active_page == "backtest":
             ).reset_index()
             bucket_df["Hits"] = bucket_df["Hits"].astype(int)
             render_hud_table(bucket_df)
+        display_cal = cal_df.copy()
+        display_cal["win_prob"] = display_cal["win_prob"].apply(lambda x: f"{float(x):.1f}%")
         display_cal["result"] = (
             display_cal["result"]
             .fillna("")
