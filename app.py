@@ -1164,8 +1164,28 @@ st.sidebar.caption(f"🟢 Live Injury Feed Synced: {inj_updated_at}")
 
 st.sidebar.header("⚙️ Simulation Controls")
 player_list = sorted(reg_df["athlete_display_name"].unique())
-default_idx = player_list.index("Amen Thompson") if "Amen Thompson" in player_list else 0
-player_name = st.sidebar.selectbox("Select Player", player_list, index=default_idx)
+fallback_player = "Amen Thompson" if "Amen Thompson" in player_list else player_list[0]
+
+if "sidebar_player_select" not in st.session_state:
+    st.session_state["sidebar_player_select"] = None
+
+def sync_from_sidebar():
+    st.session_state["fantasy_player_search_box"] = st.session_state["sidebar_player_select"]
+
+def sync_from_fantasy():
+    val = st.session_state.get("fantasy_player_search_box")
+    if val in player_list:
+        st.session_state["sidebar_player_select"] = val
+
+selected_sidebar_val = st.sidebar.selectbox(
+    "Select Player",
+    player_list,
+    placeholder="Select Player...",
+    key="sidebar_player_select",
+    on_change=sync_from_sidebar,
+)
+
+player_name = selected_sidebar_val if selected_sidebar_val else fallback_player
 
 stat_options = [
     "Points", "Rebounds", "Assists", "PRA", "Reb + Ast",
@@ -1173,6 +1193,7 @@ stat_options = [
     "FG Attempted", "3PT Attempted", "Fantasy Score",
 ]
 stat_category = st.sidebar.selectbox("Stat Category", stat_options, index=3)
+
 # Auto-populate Benchmark Line from selected player's season average
 _stat_col_map = {
     "Points": "PTS",
