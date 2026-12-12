@@ -2350,9 +2350,9 @@ elif st.session_state.active_page == "edges":
                 st.success(f"Saved {len(new_rows)} pre-game edges! Open Backtest & Calibration after tonight's games finish to auto-grade.")
 
     render_nav_bar(team_injuries)
- elif st.session_state.active_page == "fantasy":
-     st.button("⬅️ 📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
-     st.markdown(
+elif st.session_state.active_page == "fantasy":
+    st.button("⬅️ 📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
+    st.markdown(
         """
         <div class='hud-panel' style='padding: 20px; border-left: 4px solid #f59e0b; margin-bottom: 18px;'>
             <div style='font-family:Orbitron; font-size:20px; font-weight:800; color:#f8fafc;'>
