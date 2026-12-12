@@ -2391,22 +2391,28 @@ elif st.session_state.active_page == "fantasy":
     name_col = "athlete_display_name" if "athlete_display_name" in reg_df.columns else "PLAYER_NAME"
     local_names = set(reg_df[name_col].dropna().unique()) if not reg_df.empty and name_col in reg_df.columns else set()
     board_names = {name.title() for name in dfs_props_map.keys()}
-    all_searchable_players = sorted(list(board_names)) if board_names else sorted(list(local_names))
+    all_searchable_players = sorted(list(board_names | {player_name})) if board_names else sorted(list(local_names))
 
     if not all_searchable_players:
         st.warning("No player data loaded yet. Check your Parquet data source or internet connection.")
     else:
-        default_idx = all_searchable_players.index("Amen Thompson") if "Amen Thompson" in all_searchable_players else 0
+        if "fantasy_player_search_box" not in st.session_state:
+            st.session_state["fantasy_player_search_box"] = st.session_state.get("sidebar_player_select")
+
         stat_categories = ["All Categories", "PTS", "PRA", "REB", "AST", "RA", "3PM", "TOV", "BLK", "STL", "FGA", "3PA", "FPTS"]
 
         search_col1, search_col2, search_col3 = st.columns([2, 1.2, 1])
         with search_col1:
-            selected_fantasy_player = st.selectbox(
+            selected_fantasy_raw = st.selectbox(
                 "🔍 Search Any NBA Player (Type Name to Filter)",
                 options=all_searchable_players,
-                index=default_idx,
+                placeholder="Select Player...",
                 key="fantasy_player_search_box",
+                on_change=sync_from_fantasy,
             )
+
+        selected_fantasy_player = selected_fantasy_raw if selected_fantasy_raw else player_name
+
         with search_col2:
             selected_stat_cat = st.selectbox(
                 "📊 Stat Category (Board Filter)",
