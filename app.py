@@ -109,6 +109,45 @@ st.markdown(
         border-color: rgba(56, 189, 248, 0.60) !important;
     }
     .hud-table tr:hover td {
+      background-color: rgba(56, 189, 248, 0.08) !important;
+    }
+
+    /* Futuristic Cyber-HUD Frame for st.data_editor (Calibration Tracker) */
+    div[data-testid="stDataFrame"],
+    div[data-testid="stDataEditor"] {
+        background: linear-gradient(145deg, rgba(15, 23, 42, 0.88), rgba(9, 13, 26, 0.94)) !important;
+        border: 1px solid rgba(56, 189, 248, 0.35) !important;
+        border-radius: 12px !important;
+        box-shadow: 0 4px 22px rgba(0, 0, 0, 0.5), inset 0 0 16px rgba(56, 189, 248, 0.08) !important;
+        overflow: hidden !important;
+        padding: 4px !important;
+        transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
+    }
+
+    div[data-testid="stDataFrame"]:hover,
+    div[data-testid="stDataEditor"]:hover {
+        border-color: rgba(56, 189, 248, 0.70) !important;
+        box-shadow: 0 0 20px rgba(56, 189, 248, 0.20) !important;
+    }
+
+    /* Glassmorphic Expander & Section Cards */
+    div[data-testid="stExpander"] {
+        background: linear-gradient(145deg, rgba(15, 23, 42, 0.85), rgba(9, 13, 26, 0.92)) !important;
+        border: 1px solid rgba(56, 189, 248, 0.30) !important;
+        border-radius: 12px !important;
+        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45) !important;
+    }
+
+    /* Glowing Cyan Divider Lines */
+    hr {
+        border: none !important;
+        height: 1px !important;
+        background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.45), rgba(52, 211, 153, 0.35), transparent) !important;
+        margin: 1.4rem 0 !important;
+    }
+
+    /* Sidebar Futuristic Panel */
+    section[data-testid="stSidebar"] {
         background-color: rgba(56, 189, 248, 0.08) !important;
     }
 
