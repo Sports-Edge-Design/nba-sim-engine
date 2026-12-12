@@ -2144,7 +2144,9 @@ elif st.session_state.active_page == "edges":
 
         # Build injured/out player set so ruled-out players are skipped
         out_players_set = set()
-        for t_k, inj_list in team_injuries.items():
+        injuries_dict, _, _ = get_live_injuries_and_news()
+        out_players_set = set()
+        for t_k, inj_list in injuries_dict.items():
             for inj in inj_list:
                 if str(inj.get("status", "")).lower() in ("out", "doubtful", "suspension"):
                     out_players_set.add(_norm_player_key(inj.get("name", "")))
