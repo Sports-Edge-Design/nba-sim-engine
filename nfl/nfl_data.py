@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+import numpy as np
 
 NFL_TEAM_BASELINES = {
     "ARI": {"name": "Arizona Cardinals", "off_epa": 0.02, "def_epa": 0.04, "pace": 62.5},
@@ -92,38 +93,78 @@ def load_nfl_team_metrics(season: int = 2026) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=3600)
-def load_nfl_player_metrics(season: int = 2026) -> pd.DataFrame:
-    """Loads per-game NFL player averages for QB, RB, WR, TE via nflreadpy with fallback."""
+def load_nfl_weekly_logs(season: int = 2026) -> pd.DataFrame:
+    """Loads week-by-week player game logs for backtesting and per-game aggregation."""
     try:
         import nflreadpy as nfl
         stats = nfl.load_player_stats([season], summary_level="week").to_pandas()
         stats = stats[stats["position"].isin(["QB", "RB", "WR", "TE"])].copy()
         if not stats.empty:
             team_col = "recent_team" if "recent_team" in stats.columns else "team"
+            opp_col = "opponent_team" if "opponent_team" in stats.columns else None
             for col in ["passing_yards", "passing_tds", "rushing_yards", "receptions", "receiving_yards", "rushing_tds", "receiving_tds"]:
                 if col not in stats.columns:
                     stats[col] = 0.0
                 stats[col] = stats[col].fillna(0.0)
 
-            stats["total_rr_tds"] = stats["rushing_tds"] + stats["receiving_tds"]
-            grouped = (
-                stats.groupby(["player_display_name", "position"], as_index=False)
-                .agg(
-                    team=(team_col, "last"),
-                    games=("week", "count"),
-                    pass_yds=("passing_yards", "mean"),
-                    pass_tds=("passing_tds", "mean"),
-                    rush_yds=("rushing_yards", "mean"),
-                    rec=("receptions", "mean"),
-                    rec_yds=("receiving_yards", "mean"),
-                    tds=("total_rr_tds", "mean"),
-                )
-            )
-            grouped = grouped.rename(columns={"player_display_name": "player", "position": "pos"})
-            grouped = grouped[grouped["games"] >= 2].sort_values(["team", "pos", "pass_yds", "rec_yds", "rush_yds"], ascending=[True, True, False, False, False])
-            if not grouped.empty:
-                return grouped.reset_index(drop=True)
+            out = pd.DataFrame({
+                "player": stats["player_display_name"],
+                "pos": stats["position"],
+                "team": stats[team_col],
+                "opp": stats[opp_col] if opp_col else "AVG",
+                "week": stats["week"].astype(int),
+                "pass_yds": stats["passing_yards"],
+                "pass_tds": stats["passing_tds"],
+                "rush_yds": stats["rushing_yards"],
+                "rec": stats["receptions"],
+                "rec_yds": stats["receiving_yards"],
+                "tds": stats["rushing_tds"] + stats["receiving_tds"],
+            })
+            return out.sort_values(["player", "week"]).reset_index(drop=True)
     except Exception:
         pass
 
-    return pd.DataFrame(FALLBACK_PLAYERS)
+    # Deterministic multi-week fallback game logs so backtest works even if offline
+    rng = np.random.default_rng(101)
+    teams = list(NFL_TEAM_BASELINES.keys())
+    rows = []
+    for p in FALLBACK_PLAYERS:
+        for wk in range(1, 14):
+            opp = teams[(wk * 3 + len(p["player"])) % len(teams)]
+            rows.append({
+                "player": p["player"],
+                "pos": p["pos"],
+                "team": p["team"],
+                "opp": opp,
+                "week": wk,
+                "pass_yds": max(0.0, round(rng.normal(p["pass_yds"], max(15.0, p["pass_yds"] * 0.25)), 0)),
+                "pass_tds": float(rng.poisson(max(0.0, p["pass_tds"]))),
+                "rush_yds": max(0.0, round(rng.normal(p["rush_yds"], max(6.0, p["rush_yds"] * 0.38)), 0)),
+                "rec": max(0.0, round(rng.normal(p["rec"], max(1.0, p["rec"] * 0.35)), 0)),
+                "rec_yds": max(0.0, round(rng.normal(p["rec_yds"], max(10.0, p["rec_yds"] * 0.40)), 0)),
+                "tds": float(rng.poisson(max(0.0, p["tds"]))),
+            })
+    return pd.DataFrame(rows)
+
+
+@st.cache_data(ttl=3600)
+def load_nfl_player_metrics(season: int = 2026) -> pd.DataFrame:
+    logs = load_nfl_weekly_logs(season=season)
+    grouped = (
+        logs.groupby(["player", "pos"], as_index=False)
+        .agg(
+            team=("team", "last"),
+            games=("week", "count"),
+            pass_yds=("pass_yds", "mean"),
+            pass_tds=("pass_tds", "mean"),
+            rush_yds=("rush_yds", "mean"),
+            rec=("rec", "mean"),
+            rec_yds=("rec_yds", "mean"),
+            tds=("tds", "mean"),
+        )
+    )
+    grouped = grouped[grouped["games"] >= 2].sort_values(
+        ["team", "pos", "pass_yds", "rec_yds", "rush_yds"],
+        ascending=[True, True, False, False, False],
+    )
+    return grouped.reset_index(drop=True)
