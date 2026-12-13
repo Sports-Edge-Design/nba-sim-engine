@@ -1,3 +1,5 @@
+import os
+import requests
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -37,43 +39,8 @@ NFL_TEAM_BASELINES = {
     "WAS": {"name": "Washington Commanders", "off_epa": 0.11, "def_epa": 0.02, "pass_def": 0.00, "rush_def": 0.05, "pace": 64.3},
 }
 
-FALLBACK_PLAYERS = [
-    {"player": "Josh Allen", "team": "BUF", "pos": "QB", "pass_yds": 262.0, "pass_tds": 2.0, "rush_yds": 38.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.55},
-    {"player": "James Cook", "team": "BUF", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 76.5, "rec": 2.5, "rec_yds": 21.0, "tds": 0.85},
-    {"player": "Khalil Shakir", "team": "BUF", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 1.0, "rec": 5.8, "rec_yds": 68.0, "tds": 0.35},
-    {"player": "Patrick Mahomes", "team": "KC", "pos": "QB", "pass_yds": 254.0, "pass_tds": 1.8, "rush_yds": 22.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.15},
-    {"player": "Travis Kelce", "team": "KC", "pos": "TE", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 6.4, "rec_yds": 66.0, "tds": 0.40},
-    {"player": "Xavier Worthy", "team": "KC", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 6.5, "rec": 4.3, "rec_yds": 55.0, "tds": 0.45},
-    {"player": "Lamar Jackson", "team": "BAL", "pos": "QB", "pass_yds": 250.0, "pass_tds": 2.2, "rush_yds": 55.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.30},
-    {"player": "Derrick Henry", "team": "BAL", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 104.0, "rec": 1.2, "rec_yds": 11.0, "tds": 1.05},
-    {"player": "Zay Flowers", "team": "BAL", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 3.0, "rec": 5.5, "rec_yds": 74.0, "tds": 0.40},
-    {"player": "Jared Goff", "team": "DET", "pos": "QB", "pass_yds": 268.0, "pass_tds": 2.1, "rush_yds": 4.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.05},
-    {"player": "Jahmyr Gibbs", "team": "DET", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 80.0, "rec": 3.5, "rec_yds": 29.0, "tds": 0.95},
-    {"player": "Amon-Ra St. Brown", "team": "DET", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 2.0, "rec": 7.8, "rec_yds": 86.0, "tds": 0.70},
-    {"player": "Jalen Hurts", "team": "PHI", "pos": "QB", "pass_yds": 228.0, "pass_tds": 1.5, "rush_yds": 45.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.85},
-    {"player": "Saquon Barkley", "team": "PHI", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 114.0, "rec": 2.3, "rec_yds": 21.0, "tds": 0.90},
-    {"player": "A.J. Brown", "team": "PHI", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 5.6, "rec_yds": 88.0, "tds": 0.55},
-    {"player": "Joe Burrow", "team": "CIN", "pos": "QB", "pass_yds": 280.0, "pass_tds": 2.3, "rush_yds": 12.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.10},
-    {"player": "Ja'Marr Chase", "team": "CIN", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 2.0, "rec": 7.6, "rec_yds": 100.0, "tds": 0.85},
-    {"player": "Justin Jefferson", "team": "MIN", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 1.0, "rec": 6.9, "rec_yds": 95.0, "tds": 0.60},
-    {"player": "CeeDee Lamb", "team": "DAL", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 4.0, "rec": 7.2, "rec_yds": 87.0, "tds": 0.50},
-    {"player": "C.J. Stroud", "team": "HOU", "pos": "QB", "pass_yds": 256.0, "pass_tds": 1.7, "rush_yds": 16.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.10},
-    {"player": "Nico Collins", "team": "HOU", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 6.2, "rec_yds": 92.0, "tds": 0.60},
-]
 
-FALLBACK_SLATE = [
-    {"away": "BUF", "home": "DET", "spread_home": -2.5, "total": 54.5, "roof": "dome", "wind": 0.0, "temp": 70.0},
-    {"away": "KC",  "home": "CLE", "spread_home": 4.5,  "total": 43.5, "roof": "outdoors", "wind": 14.0, "temp": 34.0},
-    {"away": "BAL", "home": "NYG", "spread_home": 14.5, "total": 42.5, "roof": "outdoors", "wind": 11.0, "temp": 38.0},
-    {"away": "PHI", "home": "PIT", "spread_home": 5.5,  "total": 44.0, "roof": "outdoors", "wind": 9.0,  "temp": 36.0},
-    {"away": "CIN", "home": "TEN", "spread_home": 5.0,  "total": 46.5, "roof": "outdoors", "wind": 7.0,  "temp": 48.0},
-    {"away": "HOU", "home": "MIA", "spread_home": 2.5,  "total": 47.0, "roof": "outdoors", "wind": 10.0, "temp": 76.0},
-    {"away": "MIN", "home": "CHI", "spread_home": 6.5,  "total": 43.0, "roof": "outdoors", "wind": 16.0, "temp": 26.0},
-    {"away": "DAL", "home": "CAR", "spread_home": 3.0,  "total": 44.5, "roof": "outdoors", "wind": 6.0,  "temp": 52.0},
-]
-
-
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=900)
 def load_nfl_team_metrics(season: int = 2026) -> pd.DataFrame:
     rows = [
         {
@@ -115,7 +82,30 @@ def load_nfl_team_metrics(season: int = 2026) -> pd.DataFrame:
     return df.sort_values("team").reset_index(drop=True)
 
 
-@st.cache_data(ttl=1800)
+@st.cache_data(ttl=900)
+def load_nfl_active_rosters(season: int = 2026) -> pd.DataFrame:
+    """Fetches current active NFL rosters so traded/cut players match their live team."""
+    try:
+        import nflreadpy as nfl
+        ros = nfl.load_rosters([season]).to_pandas()
+        if not ros.empty:
+            name_col = "full_name" if "full_name" in ros.columns else "player_name"
+            status_col = "status" if "status" in ros.columns else None
+            out = pd.DataFrame({
+                "player": ros[name_col].astype(str).str.strip(),
+                "team": ros["team"].astype(str).str.strip(),
+                "pos": ros["position"].astype(str).str.strip(),
+                "roster_status": ros[status_col].fillna("ACT") if status_col else "ACT",
+            })
+            # Keep active roster players only
+            out = out[out["roster_status"].isin(["ACT", "Active", "RES"])].drop_duplicates(subset=["player"])
+            return out.reset_index(drop=True)
+    except Exception:
+        pass
+    return pd.DataFrame(columns=["player", "team", "pos", "roster_status"])
+
+
+@st.cache_data(ttl=900)
 def load_nfl_slate_context(season: int = 2026) -> pd.DataFrame:
     try:
         import nflreadpy as nfl
@@ -129,6 +119,7 @@ def load_nfl_slate_context(season: int = 2026) -> pd.DataFrame:
             wk = sched[sched["week"] == target_week].copy()
             if not wk.empty:
                 return pd.DataFrame({
+                    "week": target_week,
                     "away": wk["away_team"],
                     "home": wk["home_team"],
                     "spread_home": wk.get("spread_line", pd.Series(0.0, index=wk.index)).fillna(0.0),
@@ -139,10 +130,10 @@ def load_nfl_slate_context(season: int = 2026) -> pd.DataFrame:
                 }).reset_index(drop=True)
     except Exception:
         pass
-    return pd.DataFrame(FALLBACK_SLATE)
+    return pd.DataFrame(columns=["week", "away", "home", "spread_home", "total", "roof", "wind", "temp"])
 
 
-@st.cache_data(ttl=1800)
+@st.cache_data(ttl=900)
 def load_nfl_injury_report(season: int = 2026) -> pd.DataFrame:
     try:
         import nflreadpy as nfl
@@ -163,7 +154,7 @@ def load_nfl_injury_report(season: int = 2026) -> pd.DataFrame:
     return pd.DataFrame(columns=["player", "team", "pos", "status"])
 
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=900)
 def load_nfl_weekly_logs(season: int = 2026) -> pd.DataFrame:
     try:
         import nflreadpy as nfl
@@ -193,37 +184,25 @@ def load_nfl_weekly_logs(season: int = 2026) -> pd.DataFrame:
             return out.sort_values(["player", "week"]).reset_index(drop=True)
     except Exception:
         pass
-
-    rng = np.random.default_rng(101)
-    teams = list(NFL_TEAM_BASELINES.keys())
-    rows = []
-    for p in FALLBACK_PLAYERS:
-        for wk in range(1, 14):
-            opp = teams[(wk * 3 + len(p["player"])) % len(teams)]
-            rows.append({
-                "player": p["player"],
-                "pos": p["pos"],
-                "team": p["team"],
-                "opp": opp,
-                "week": wk,
-                "pass_yds": max(0.0, round(rng.normal(p["pass_yds"], max(15.0, p["pass_yds"] * 0.25)), 0)),
-                "pass_tds": float(rng.poisson(max(0.0, p["pass_tds"]))),
-                "rush_yds": max(0.0, round(rng.normal(p["rush_yds"], max(6.0, p["rush_yds"] * 0.38)), 0)),
-                "rec": max(0.0, round(rng.normal(p["rec"], max(1.0, p["rec"] * 0.35)), 0)),
-                "rec_yds": max(0.0, round(rng.normal(p["rec_yds"], max(10.0, p["rec_yds"] * 0.40)), 0)),
-                "tds": float(rng.poisson(max(0.0, p["tds"]))),
-            })
-    return pd.DataFrame(rows)
+    return pd.DataFrame()
 
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=900)
 def load_nfl_player_metrics(season: int = 2026) -> pd.DataFrame:
     logs = load_nfl_weekly_logs(season=season)
+    if logs.empty:
+        return pd.DataFrame()
+
+    # Use recent active weeks (max_week - 3) so benched QBs from Week 1 don't appear as current starters
+    max_wk = int(logs["week"].max())
+    recent_active_players = set(logs[logs["week"] >= max(1, max_wk - 3)]["player"].unique())
+
     grouped = (
         logs.groupby(["player", "pos"], as_index=False)
         .agg(
             team=("team", "last"),
             games=("week", "count"),
+            last_week=("week", "max"),
             pass_yds=("pass_yds", "mean"),
             pass_tds=("pass_tds", "mean"),
             rush_yds=("rush_yds", "mean"),
@@ -232,8 +211,83 @@ def load_nfl_player_metrics(season: int = 2026) -> pd.DataFrame:
             tds=("tds", "mean"),
         )
     )
-    grouped = grouped[grouped["games"] >= 2].sort_values(
+
+    # Sync team with live active roster if available
+    rosters = load_nfl_active_rosters(season=season)
+    if not rosters.empty:
+        roster_map = rosters.set_index("player")["team"].to_dict()
+        grouped["team"] = grouped["player"].map(roster_map).fillna(grouped["team"])
+        grouped = grouped[grouped["player"].isin(roster_map.keys())]
+
+    grouped = grouped[(grouped["games"] >= 2) & (grouped["player"].isin(recent_active_players))]
+    return grouped.sort_values(
         ["team", "pos", "pass_yds", "rec_yds", "rush_yds"],
         ascending=[True, True, False, False, False],
-    )
-    return grouped.reset_index(drop=True)
+    ).reset_index(drop=True)
+
+
+@st.cache_data(ttl=600)
+def load_live_market_lines(api_key: str = "") -> dict[tuple[str, str], float]:
+    """
+    Fetches real-time NFL player prop lines from The Odds API (for research/analysis).
+    Returns {(player_name_lower, short_stat): consensus_line}.
+    """
+    key = api_key.strip() or os.environ.get("ODDS_API_KEY", "")
+    if not key:
+        try:
+            key = st.secrets.get("ODDS_API_KEY", "")
+        except Exception:
+            key = ""
+    if not key:
+        return {}
+
+    market_map = {
+        "player_pass_yds": "PASS YDS",
+        "player_pass_tds": "PASS TDS",
+        "player_rush_yds": "RUSH YDS",
+        "player_reception_yds": "REC YDS",
+        "player_receptions": "REC",
+        "player_rush_reception_yds": "RUSH+REC",
+    }
+    live_lines: dict[tuple[str, str], list[float]] = {}
+
+    try:
+        events_resp = requests.get(
+            "https://api.the-odds-api.com/v4/sports/americanfootball_nfl/events",
+            params={"apiKey": key},
+            timeout=8,
+        )
+        if events_resp.status_code != 200:
+            return {}
+        events = events_resp.json()[:16]
+
+        markets_param = ",".join(market_map.keys())
+        for ev in events:
+            ev_id = ev.get("id")
+            odds_resp = requests.get(
+                f"https://api.the-odds-api.com/v4/sports/americanfootball_nfl/events/{ev_id}/odds",
+                params={
+                    "apiKey": key,
+                    "regions": "us,us_dfs",
+                    "markets": markets_param,
+                    "oddsFormat": "american",
+                },
+                timeout=8,
+            )
+            if odds_resp.status_code != 200:
+                continue
+            data = odds_resp.json()
+            for book in data.get("bookmakers", []):
+                for mkt in book.get("markets", []):
+                    short_stat = market_map.get(mkt.get("key"))
+                    if not short_stat:
+                        continue
+                    for outcome in mkt.get("outcomes", []):
+                        pname = str(outcome.get("description", "")).strip().lower()
+                        pt = outcome.get("point")
+                        if pname and pt is not None:
+                            live_lines.setdefault((pname, short_stat), []).append(float(pt))
+    except Exception:
+        return {}
+
+    return {k: round(float(np.median(vals)), 1) for k, vals in live_lines.items() if vals}
