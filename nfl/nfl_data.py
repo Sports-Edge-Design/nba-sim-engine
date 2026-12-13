@@ -38,27 +38,44 @@ NFL_TEAM_BASELINES = {
 }
 
 FALLBACK_PLAYERS = [
-    {"player": "Josh Allen", "team": "BUF", "pos": "QB", "games": 13, "pass_yds": 258.0, "pass_tds": 1.9, "rush_yds": 36.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.55},
-    {"player": "James Cook", "team": "BUF", "pos": "RB", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 74.5, "rec": 2.4, "rec_yds": 19.5, "tds": 0.85},
-    {"player": "Khalil Shakir", "team": "BUF", "pos": "WR", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 1.0, "rec": 5.6, "rec_yds": 66.0, "tds": 0.35},
-    {"player": "Patrick Mahomes", "team": "KC", "pos": "QB", "games": 13, "pass_yds": 252.0, "pass_tds": 1.8, "rush_yds": 22.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.15},
-    {"player": "Travis Kelce", "team": "KC", "pos": "TE", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 6.2, "rec_yds": 64.0, "tds": 0.40},
-    {"player": "Xavier Worthy", "team": "KC", "pos": "WR", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 6.5, "rec": 4.2, "rec_yds": 54.0, "tds": 0.45},
-    {"player": "Lamar Jackson", "team": "BAL", "pos": "QB", "games": 13, "pass_yds": 248.0, "pass_tds": 2.2, "rush_yds": 54.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.30},
-    {"player": "Derrick Henry", "team": "BAL", "pos": "RB", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 102.0, "rec": 1.2, "rec_yds": 11.0, "tds": 1.05},
-    {"player": "Zay Flowers", "team": "BAL", "pos": "WR", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 3.0, "rec": 5.4, "rec_yds": 72.0, "tds": 0.40},
-    {"player": "Jared Goff", "team": "DET", "pos": "QB", "games": 13, "pass_yds": 265.0, "pass_tds": 2.0, "rush_yds": 4.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.05},
-    {"player": "Jahmyr Gibbs", "team": "DET", "pos": "RB", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 78.0, "rec": 3.4, "rec_yds": 28.0, "tds": 0.95},
-    {"player": "Amon-Ra St. Brown", "team": "DET", "pos": "WR", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 2.0, "rec": 7.6, "rec_yds": 84.0, "tds": 0.70},
-    {"player": "Jalen Hurts", "team": "PHI", "pos": "QB", "games": 13, "pass_yds": 225.0, "pass_tds": 1.5, "rush_yds": 44.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.85},
-    {"player": "Saquon Barkley", "team": "PHI", "pos": "RB", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 112.0, "rec": 2.3, "rec_yds": 21.0, "tds": 0.90},
-    {"player": "A.J. Brown", "team": "PHI", "pos": "WR", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 5.5, "rec_yds": 86.0, "tds": 0.55},
-    {"player": "Joe Burrow", "team": "CIN", "pos": "QB", "games": 13, "pass_yds": 278.0, "pass_tds": 2.3, "rush_yds": 12.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.10},
-    {"player": "Ja'Marr Chase", "team": "CIN", "pos": "WR", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 2.0, "rec": 7.5, "rec_yds": 98.0, "tds": 0.85},
-    {"player": "Justin Jefferson", "team": "MIN", "pos": "WR", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 1.0, "rec": 6.8, "rec_yds": 94.0, "tds": 0.60},
-    {"player": "CeeDee Lamb", "team": "DAL", "pos": "WR", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 4.0, "rec": 7.1, "rec_yds": 85.0, "tds": 0.50},
-    {"player": "C.J. Stroud", "team": "HOU", "pos": "QB", "games": 13, "pass_yds": 254.0, "pass_tds": 1.7, "rush_yds": 16.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.10},
-    {"player": "Nico Collins", "team": "HOU", "pos": "WR", "games": 13, "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 6.1, "rec_yds": 91.0, "tds": 0.60},
+    {"player": "Josh Allen", "team": "BUF", "pos": "QB", "pass_yds": 262.0, "pass_tds": 2.0, "rush_yds": 38.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.55},
+    {"player": "James Cook", "team": "BUF", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 76.5, "rec": 2.5, "rec_yds": 21.0, "tds": 0.85},
+    {"player": "Khalil Shakir", "team": "BUF", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 1.0, "rec": 5.8, "rec_yds": 68.0, "tds": 0.35},
+    {"player": "Patrick Mahomes", "team": "KC", "pos": "QB", "pass_yds": 254.0, "pass_tds": 1.8, "rush_yds": 22.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.15},
+    {"player": "Travis Kelce", "team": "KC", "pos": "TE", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 6.4, "rec_yds": 66.0, "tds": 0.40},
+    {"player": "Xavier Worthy", "team": "KC", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 6.5, "rec": 4.3, "rec_yds": 55.0, "tds": 0.45},
+    {"player": "Lamar Jackson", "team": "BAL", "pos": "QB", "pass_yds": 250.0, "pass_tds": 2.2, "rush_yds": 55.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.30},
+    {"player": "Derrick Henry", "team": "BAL", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 104.0, "rec": 1.2, "rec_yds": 11.0, "tds": 1.05},
+    {"player": "Zay Flowers", "team": "BAL", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 3.0, "rec": 5.5, "rec_yds": 74.0, "tds": 0.40},
+    {"player": "Jared Goff", "team": "DET", "pos": "QB", "pass_yds": 268.0, "pass_tds": 2.1, "rush_yds": 4.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.05},
+    {"player": "Jahmyr Gibbs", "team": "DET", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 80.0, "rec": 3.5, "rec_yds": 29.0, "tds": 0.95},
+    {"player": "Amon-Ra St. Brown", "team": "DET", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 2.0, "rec": 7.8, "rec_yds": 86.0, "tds": 0.70},
+    {"player": "Jalen Hurts", "team": "PHI", "pos": "QB", "pass_yds": 228.0, "pass_tds": 1.5, "rush_yds": 45.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.85},
+    {"player": "Saquon Barkley", "team": "PHI", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 114.0, "rec": 2.3, "rec_yds": 21.0, "tds": 0.90},
+    {"player": "A.J. Brown", "team": "PHI", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 5.6, "rec_yds": 88.0, "tds": 0.55},
+    {"player": "Joe Burrow", "team": "CIN", "pos": "QB", "pass_yds": 280.0, "pass_tds": 2.3, "rush_yds": 12.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.10},
+    {"player": "Ja'Marr Chase", "team": "CIN", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 2.0, "rec": 7.6, "rec_yds": 100.0, "tds": 0.85},
+    {"player": "Justin Jefferson", "team": "MIN", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 1.0, "rec": 6.9, "rec_yds": 95.0, "tds": 0.60},
+    {"player": "CeeDee Lamb", "team": "DAL", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 4.0, "rec": 7.2, "rec_yds": 87.0, "tds": 0.50},
+    {"player": "C.J. Stroud", "team": "HOU", "pos": "QB", "pass_yds": 256.0, "pass_tds": 1.7, "rush_yds": 16.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.10},
+    {"player": "Nico Collins", "team": "HOU", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 6.2, "rec_yds": 92.0, "tds": 0.60},
+    {"player": "Jayden Daniels", "team": "WAS", "pos": "QB", "pass_yds": 238.0, "pass_tds": 1.6, "rush_yds": 48.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.45},
+    {"player": "Terry McLaurin", "team": "WAS", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 5.4, "rec_yds": 78.0, "tds": 0.55},
+    {"player": "Brock Bowers", "team": "LV", "pos": "TE", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 1.0, "rec": 6.8, "rec_yds": 74.0, "tds": 0.40},
+    {"player": "Bijan Robinson", "team": "ATL", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 84.0, "rec": 3.8, "rec_yds": 31.0, "tds": 0.80},
+    {"player": "Kyren Williams", "team": "LAR", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 82.0, "rec": 2.1, "rec_yds": 16.0, "tds": 0.90},
+    {"player": "Puka Nacua", "team": "LAR", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 3.0, "rec": 7.4, "rec_yds": 91.0, "tds": 0.45},
+    {"player": "Baker Mayfield", "team": "TB", "pos": "QB", "pass_yds": 255.0, "pass_tds": 2.0, "rush_yds": 18.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.15},
+    {"player": "Mike Evans", "team": "TB", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 5.1, "rec_yds": 76.0, "tds": 0.70},
+    {"player": "Jordan Love", "team": "GB", "pos": "QB", "pass_yds": 246.0, "pass_tds": 1.9, "rush_yds": 12.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.10},
+    {"player": "Josh Jacobs", "team": "GB", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 81.0, "rec": 2.3, "rec_yds": 19.0, "tds": 0.85},
+]
+
+FALLBACK_SLATE = [
+    ("BUF", "DET"), ("KC", "CLE"), ("BAL", "NYG"), ("PHI", "PIT"),
+    ("CIN", "TEN"), ("HOU", "MIA"), ("MIN", "CHI"), ("DAL", "CAR"),
+    ("WAS", "NO"), ("LAR", "SF"), ("GB", "SEA"), ("TB", "LAC"),
+    ("ATL", "LV"), ("DEN", "IND"), ("ARI", "NE"), ("NYJ", "JAX"),
 ]
 
 
@@ -93,8 +110,29 @@ def load_nfl_team_metrics(season: int = 2026) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=3600)
+def load_nfl_slate_matchups(season: int = 2026) -> list[tuple[str, str]]:
+    """Returns list of (away_team, home_team) for the current upcoming NFL slate."""
+    try:
+        import nflreadpy as nfl
+        sched = nfl.load_schedules([season]).to_pandas()
+        if not sched.empty and "away_team" in sched.columns and "home_team" in sched.columns:
+            # Find the earliest week with unplayed games, or the latest week
+            if "result" in sched.columns:
+                upcoming = sched[sched["result"].isna()]
+                target_week = int(upcoming["week"].min()) if not upcoming.empty else int(sched["week"].max())
+            else:
+                target_week = int(sched["week"].max())
+            wk_games = sched[sched["week"] == target_week]
+            pairs = list(zip(wk_games["away_team"].tolist(), wk_games["home_team"].tolist()))
+            if pairs:
+                return pairs
+    except Exception:
+        pass
+    return FALLBACK_SLATE
+
+
+@st.cache_data(ttl=3600)
 def load_nfl_weekly_logs(season: int = 2026) -> pd.DataFrame:
-    """Loads week-by-week player game logs for backtesting and per-game aggregation."""
     try:
         import nflreadpy as nfl
         stats = nfl.load_player_stats([season], summary_level="week").to_pandas()
@@ -124,7 +162,6 @@ def load_nfl_weekly_logs(season: int = 2026) -> pd.DataFrame:
     except Exception:
         pass
 
-    # Deterministic multi-week fallback game logs so backtest works even if offline
     rng = np.random.default_rng(101)
     teams = list(NFL_TEAM_BASELINES.keys())
     rows = []
