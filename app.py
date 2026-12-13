@@ -1159,7 +1159,6 @@ selected_sport = st.sidebar.selectbox(
     key="active_sport_selector",
 )
 st.sidebar.markdown("---")
-
 if selected_sport == "🏈 NFL":
     from nfl.nfl_engine import run_nfl_suite
     run_nfl_suite()
