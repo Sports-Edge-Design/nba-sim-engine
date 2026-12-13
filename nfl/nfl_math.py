@@ -76,6 +76,8 @@ def run_nfl_player_monte_carlo(
     rec_yds_pg: float = 0.0,
     tds_pg: float = 0.0,
     opp_def_epa: float = 0.0,
+    opp_pass_def_epa: float | None = None,
+    opp_rush_def_epa: float | None = None,
     usage_boost: float = 1.0,
     prop_line: float = 65.5,
     prop_stat: str = "Receiving Yards",
@@ -90,7 +92,6 @@ def run_nfl_player_monte_carlo(
     rng = np.random.default_rng(seed)
 
     # 1. Small-sample shrinkage & uncertainty inflation
-    # Full confidence at 8+ games; fewer games pull slightly toward positional starter baseline
     sample_weight = np.clip(games_played / 8.0, 0.45, 1.0)
     var_inflation = float(np.sqrt(1.0 + (3.0 / max(1, games_played))))
 
@@ -109,21 +110,26 @@ def run_nfl_player_monte_carlo(
     shrunk_recy = sample_weight * rec_yds_pg + (1.0 - sample_weight) * p_recy
     shrunk_td = sample_weight * tds_pg + (1.0 - sample_weight) * p_td
 
-    # 2. Weather adjustment (outdoor wind >= 14 mph suppresses deep passing)
+    # 2. Weather adjustment
     eff_wind = 0.0 if is_dome else max(0.0, wind_mph)
     wind_pass_mult = 1.0 - np.clip((eff_wind - 13.0) * 0.012, 0.0, 0.18)
     wind_rush_mult = 1.0 + np.clip((eff_wind - 13.0) * 0.008, 0.0, 0.10)
 
-    # 3. Blowout / Game-Script adjustment from team point spread
-    # Negative spread = favorite (more late rushing); positive spread = underdog (more catch-up passing)
+    # 3. Blowout / Game-Script adjustment
     script_rush_mult = np.clip(1.0 + (-team_spread * 0.008), 0.90, 1.12)
     script_pass_mult = np.clip(1.0 + (team_spread * 0.006), 0.92, 1.10)
 
-    # 4. Opponent defensive EPA + Injury/Depth-Chart Usage Multiplier
-    def_mult = np.clip(1.0 + (opp_def_epa * 0.85), 0.80, 1.24)
-    pass_mult = def_mult * usage_boost * wind_pass_mult * script_pass_mult
-    rush_mult = def_mult * usage_boost * wind_rush_mult * script_rush_mult
-    rec_mult = def_mult * usage_boost * wind_pass_mult * script_pass_mult
+    # 4. Pass vs. Run Defensive EPA Split
+    eff_pass_def = opp_pass_def_epa if opp_pass_def_epa is not None else opp_def_epa
+    eff_rush_def = opp_rush_def_epa if opp_rush_def_epa is not None else opp_def_epa
+
+    pass_def_mult = np.clip(1.0 + (eff_pass_def * 0.90), 0.78, 1.26)
+    rush_def_mult = np.clip(1.0 + (eff_rush_def * 0.90), 0.78, 1.26)
+    overall_def_mult = np.clip(1.0 + (opp_def_epa * 0.85), 0.80, 1.24)
+
+    pass_mult = pass_def_mult * usage_boost * wind_pass_mult * script_pass_mult
+    rush_mult = rush_def_mult * usage_boost * wind_rush_mult * script_rush_mult
+    rec_mult = pass_def_mult * usage_boost * wind_pass_mult * script_pass_mult
 
     mu_pass = max(0.0, shrunk_pass * pass_mult)
     sim_pass_yds = np.maximum(0.0, rng.normal(loc=mu_pass, scale=max(18.0, mu_pass * 0.28) * var_inflation, size=n_sims))
@@ -140,7 +146,7 @@ def run_nfl_player_monte_carlo(
     mu_rec_yds = max(0.0, shrunk_recy * rec_mult)
     sim_rec_yds = np.maximum(0.0, rng.normal(loc=mu_rec_yds, scale=max(12.0, mu_rec_yds * 0.44) * var_inflation, size=n_sims))
 
-    mu_td = max(0.0, shrunk_td * def_mult * usage_boost)
+    mu_td = max(0.0, shrunk_td * overall_def_mult * usage_boost)
     sim_tds = rng.poisson(lam=mu_td, size=n_sims).astype(float)
 
     sim_ppr = (
@@ -199,6 +205,9 @@ def run_player_backtest(
     player_filter: str = "ALL",
 ) -> pd.DataFrame:
     def_map = df_teams.set_index("team")["def_epa"].to_dict()
+    pass_def_map = df_teams.set_index("team")["pass_def_epa"].to_dict() if "pass_def_epa" in df_teams.columns else def_map
+    rush_def_map = df_teams.set_index("team")["rush_def_epa"].to_dict() if "rush_def_epa" in df_teams.columns else def_map
+
     logs = df_logs.copy()
     if player_filter != "ALL":
         logs = logs[logs["player"] == player_filter]
@@ -233,6 +242,8 @@ def run_player_backtest(
                 continue
             bench_line = max(0.5, round(prior_avg) - 0.5)
             opp_epa = float(def_map.get(row["opp"], 0.0))
+            opp_pass_epa = float(pass_def_map.get(row["opp"], opp_epa))
+            opp_rush_epa = float(rush_def_map.get(row["opp"], opp_epa))
 
             sim = run_nfl_player_monte_carlo(
                 position=row["pos"],
@@ -243,6 +254,8 @@ def run_player_backtest(
                 rec_yds_pg=float(prior["rec_yds"].mean()),
                 tds_pg=float(prior["tds"].mean()),
                 opp_def_epa=opp_epa,
+                opp_pass_def_epa=opp_pass_epa,
+                opp_rush_def_epa=opp_rush_epa,
                 usage_boost=1.0,
                 prop_line=bench_line,
                 prop_stat=prop_stat,
