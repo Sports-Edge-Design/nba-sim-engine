@@ -1152,6 +1152,23 @@ def build_statistical_evidence(sim_res: dict, stat_code: str, line_val: float, d
     #==========================================
 # 2. SIDEBAR CONTROLS
 # ==========================================
+st.sidebar.markdown("### 🏆 League Engine")
+selected_sport = st.sidebar.selectbox(
+    "Select Sport",
+    ["🏀 NBA", "🏈 NFL"],
+    key="active_sport_selector",
+)
+st.sidebar.markdown("---")
+
+if selected_sport == "🏈 NFL":
+    from nfl.nfl_engine import run_nfl_suite
+    run_nfl_suite()
+    st.stop()
+
+if st.sidebar.button("🔄 Refresh Live Injuries & Schedule", use_container_width=True):
+    get_live_injuries_and_news.clear()
+    get_upcoming_slate.clear()
+    st.rerun()
 if st.sidebar.button("🔄 Refresh Live Injuries & Schedule", use_container_width=True):
     get_live_injuries_and_news.clear()
     get_upcoming_slate.clear()
