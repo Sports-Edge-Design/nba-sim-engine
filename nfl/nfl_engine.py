@@ -8,6 +8,7 @@ from nfl.nfl_data import (
     load_nfl_weekly_logs,
     load_nfl_slate_context,
     load_nfl_injury_report,
+    load_live_market_lines,
 )
 from nfl.nfl_math import run_nfl_monte_carlo, run_nfl_player_monte_carlo, run_player_backtest
 
@@ -16,16 +17,20 @@ def _dfs_round(val: float) -> float:
     return max(0.5, float(np.floor(val)) + 0.5)
 
 
-@st.cache_data(ttl=1800)
+@st.cache_data(ttl=900)
 def build_nfl_slate_edges(
     df_players: pd.DataFrame,
     df_teams: pd.DataFrame,
     df_logs: pd.DataFrame,
     df_slate: pd.DataFrame,
     df_inj: pd.DataFrame,
+    live_lines: dict,
     n_sims: int = 10000,
     seed: int = 42,
 ) -> pd.DataFrame:
+    if df_players.empty or df_slate.empty:
+        return pd.DataFrame()
+
     def_map = df_teams.set_index("team")["def_epa"].to_dict()
     pass_def_map = df_teams.set_index("team")["pass_def_epa"].to_dict()
     rush_def_map = df_teams.set_index("team")["rush_def_epa"].to_dict()
@@ -136,8 +141,6 @@ def build_nfl_slate_edges(
         if games_played < 6:
             tags.append(f"LowSample({games_played}g)")
 
-        context_str = " | ".join(tags) if tags else "Normal"
-
         recent5 = p_logs.tail(5)
         l10 = p_logs.tail(10)
 
@@ -169,7 +172,15 @@ def build_nfl_slate_edges(
                 markets.append(("REC", "Receptions", _dfs_round(prow["rec"]), "rec"))
             markets.append(("FANTASY", "Fantasy Points (PPR)", _dfs_round(p_logs["fantasy"].mean()), "fantasy"))
 
-        for short_stat, full_stat, line_val, log_col in markets:
+        for short_stat, full_stat, est_line, log_col in markets:
+            live_val = live_lines.get((player.lower(), short_stat))
+            if live_val is not None:
+                line_val = live_val
+                line_src = "LIVE API"
+            else:
+                line_val = est_line
+                line_src = "MODEL EST"
+
             sim = run_nfl_player_monte_carlo(
                 position=pos,
                 pass_yds_pg=blend_pass_yds,
@@ -206,6 +217,7 @@ def build_nfl_slate_edges(
             sim_prob = min(92.5, sim_prob)
             proj_mean = sim["target_mean"]
             edge_val = proj_mean - line_val
+            context_str = " | ".join(tags) if tags else "Normal"
 
             rows.append({
                 "PLAYER": player,
@@ -213,6 +225,7 @@ def build_nfl_slate_edges(
                 "STAT": short_stat,
                 "DIRECTION": direction,
                 "LINE": round(float(line_val), 1),
+                "SOURCE": line_src,
                 "PROJ MEAN": round(float(proj_mean), 1),
                 "EDGE": round(float(edge_val), 1),
                 "SIM PROB %": round(float(sim_prob), 1),
@@ -228,7 +241,17 @@ def build_nfl_slate_edges(
 def run_nfl_suite():
     with st.sidebar:
         st.header("⚙️ NFL Engine Controls")
+        if st.button("🔄 Refresh Live Rosters & Odds", use_container_width=True, key="nfl_force_refresh"):
+            st.cache_data.clear()
+            st.rerun()
+
         season = st.selectbox("Data Season", [2026, 2025, 2024], index=0, key="nfl_season")
+        odds_api_key = st.text_input(
+            "The Odds API Key (Research)",
+            type="password",
+            help="Optional: Paste a free API key from the-odds-api.com to replace estimated lines with live real-time lines.",
+            key="nfl_odds_api_key",
+        )
         hfa = st.slider("Home Field Advantage (pts)", 0.0, 4.0, 1.8, 0.1, key="nfl_hfa")
         seed = st.number_input("Random Seed", min_value=1, max_value=99999, value=42, step=1, key="nfl_seed")
 
@@ -237,7 +260,11 @@ def run_nfl_suite():
     df_logs = load_nfl_weekly_logs(season=season)
     df_slate = load_nfl_slate_context(season=season)
     df_inj = load_nfl_injury_report(season=season)
+    live_lines = load_live_market_lines(api_key=odds_api_key)
     team_list = df_teams["team"].tolist()
+
+    slate_week = int(df_slate["week"].iloc[0]) if (not df_slate.empty and "week" in df_slate.columns) else "Current"
+    live_status = f"🟢 Live API Lines Connected ({len(live_lines)} props)" if live_lines else "🟡 Using Model Baseline Lines (Add Odds API key in sidebar for live lines)"
 
     tab_edges, tab_game, tab_player, tab_backtest = st.tabs([
         "⚡ Slate Edges & Top DFS Picks",
@@ -249,7 +276,8 @@ def run_nfl_suite():
     # ================= TAB 1: SLATE EDGES & TOP DFS PICKS =================
     with tab_edges:
         st.markdown(
-            "<h1 style='font-family:Orbitron,sans-serif;color:#f8fafc;margin-bottom:8px;'>⚡ Slate Edges & Top DFS Picks</h1>",
+            f"<h1 style='font-family:Orbitron,sans-serif;color:#f8fafc;margin-bottom:4px;'>⚡ Week {slate_week} Slate Edges & Research Picks</h1>"
+            f"<p style='color:#94a3b8;margin-top:0;'>{live_status} • For quantitative research purposes only</p>",
             unsafe_allow_html=True,
         )
 
@@ -278,6 +306,7 @@ def run_nfl_suite():
             df_logs=df_logs,
             df_slate=df_slate,
             df_inj=df_inj,
+            live_lines=live_lines,
             n_sims=int(sims_per_prop),
             seed=int(seed),
         )
@@ -400,7 +429,7 @@ def run_nfl_suite():
     # ================= TAB 3: SINGLE PLAYER PROP LAB =================
     with tab_player:
         p_col1, p_col2, p_col3 = st.columns([2, 1, 1])
-        player_options = ["Custom Player"] + df_players["player"].tolist()
+        player_options = ["Custom Player"] + (df_players["player"].tolist() if not df_players.empty else [])
         with p_col1:
             selected_player = st.selectbox("Select NFL Player", player_options, index=1 if len(player_options) > 1 else 0, key="nfl_player_select")
         with p_col2:
@@ -408,7 +437,7 @@ def run_nfl_suite():
         with p_col3:
             usage_boost = st.slider("Injury / Depth Chart Usage Boost", 0.70, 1.35, 1.00, 0.05, key="nfl_player_usage")
 
-        if selected_player != "Custom Player":
+        if selected_player != "Custom Player" and not df_players.empty:
             prow = df_players[df_players["player"] == selected_player].iloc[0]
             default_pos = prow["pos"]
             default_games = int(prow["games"])
@@ -465,7 +494,7 @@ def run_nfl_suite():
                     else _dfs_round(rec_yds_in) if prop_stat == "Receiving Yards"
                     else 1.5
                 )
-                prop_line = st.number_input("Sportsbook Prop Line", 0.0, 450.0, float(max(0.5, auto_line)), 0.5, key="nfl_p_prop_line")
+                prop_line = st.number_input("Market Prop Line", 0.0, 450.0, float(max(0.5, auto_line)), 0.5, key="nfl_p_prop_line")
 
         p_res = run_nfl_player_monte_carlo(
             position=pos,
@@ -524,7 +553,7 @@ def run_nfl_suite():
                 key="nfl_bt_stat",
             )
         with b_col2:
-            bt_player = st.selectbox("Player Scope", ["ALL"] + df_players["player"].tolist(), index=0, key="nfl_bt_player")
+            bt_player = st.selectbox("Player Scope", ["ALL"] + (df_players["player"].tolist() if not df_players.empty else []), index=0, key="nfl_bt_player")
         with b_col3:
             st.write("")
             run_bt = st.button("🚀 Run Backtest", type="primary", key="nfl_run_bt_btn")
