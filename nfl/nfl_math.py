@@ -3,7 +3,6 @@ import pandas as pd
 
 
 def classify_hit_signal(over_prob: float, under_prob: float, min_conf: float = 0.62) -> tuple[str, str, float]:
-    """Returns (Recommended Side, Hit Signal Tier, Edge Confidence %)."""
     if over_prob >= under_prob:
         side = "OVER"
         prob = over_prob
@@ -11,7 +10,6 @@ def classify_hit_signal(over_prob: float, under_prob: float, min_conf: float = 0
         side = "UNDER"
         prob = under_prob
 
-    # Implied break-even at -110 is 52.38%
     edge = (prob - 0.5238) * 100.0
     if prob >= min_conf:
         tier = "🔥 STRONG HIT"
@@ -84,27 +82,65 @@ def run_nfl_player_monte_carlo(
     n_sims: int = 10000,
     seed: int = 42,
     min_conf: float = 0.62,
+    games_played: int = 10,
+    team_spread: float = 0.0,
+    wind_mph: float = 5.0,
+    is_dome: bool = False,
 ) -> dict:
     rng = np.random.default_rng(seed)
 
-    matchup_mult = np.clip(1.0 + (opp_def_epa * 0.85), 0.78, 1.25) * usage_boost
+    # 1. Small-sample shrinkage & uncertainty inflation
+    # Full confidence at 8+ games; fewer games pull slightly toward positional starter baseline
+    sample_weight = np.clip(games_played / 8.0, 0.45, 1.0)
+    var_inflation = float(np.sqrt(1.0 + (3.0 / max(1, games_played))))
 
-    mu_pass = max(0.0, pass_yds_pg * matchup_mult)
-    sim_pass_yds = np.maximum(0.0, rng.normal(loc=mu_pass, scale=max(18.0, mu_pass * 0.28), size=n_sims))
+    pos_priors = {
+        "QB": (225.0, 1.4, 18.0, 0.0, 0.0, 0.15),
+        "RB": (0.0, 0.0, 58.0, 2.2, 18.0, 0.50),
+        "WR": (0.0, 0.0, 1.5, 4.5, 56.0, 0.35),
+        "TE": (0.0, 0.0, 0.5, 4.0, 44.0, 0.30),
+    }
+    p_pass, p_ptd, p_rush, p_rec, p_recy, p_td = pos_priors.get(position, pos_priors["WR"])
 
-    mu_pass_td = max(0.0, pass_tds_pg * matchup_mult)
+    shrunk_pass = sample_weight * pass_yds_pg + (1.0 - sample_weight) * p_pass
+    shrunk_ptd = sample_weight * pass_tds_pg + (1.0 - sample_weight) * p_ptd
+    shrunk_rush = sample_weight * rush_yds_pg + (1.0 - sample_weight) * p_rush
+    shrunk_rec = sample_weight * rec_pg + (1.0 - sample_weight) * p_rec
+    shrunk_recy = sample_weight * rec_yds_pg + (1.0 - sample_weight) * p_recy
+    shrunk_td = sample_weight * tds_pg + (1.0 - sample_weight) * p_td
+
+    # 2. Weather adjustment (outdoor wind >= 14 mph suppresses deep passing)
+    eff_wind = 0.0 if is_dome else max(0.0, wind_mph)
+    wind_pass_mult = 1.0 - np.clip((eff_wind - 13.0) * 0.012, 0.0, 0.18)
+    wind_rush_mult = 1.0 + np.clip((eff_wind - 13.0) * 0.008, 0.0, 0.10)
+
+    # 3. Blowout / Game-Script adjustment from team point spread
+    # Negative spread = favorite (more late rushing); positive spread = underdog (more catch-up passing)
+    script_rush_mult = np.clip(1.0 + (-team_spread * 0.008), 0.90, 1.12)
+    script_pass_mult = np.clip(1.0 + (team_spread * 0.006), 0.92, 1.10)
+
+    # 4. Opponent defensive EPA + Injury/Depth-Chart Usage Multiplier
+    def_mult = np.clip(1.0 + (opp_def_epa * 0.85), 0.80, 1.24)
+    pass_mult = def_mult * usage_boost * wind_pass_mult * script_pass_mult
+    rush_mult = def_mult * usage_boost * wind_rush_mult * script_rush_mult
+    rec_mult = def_mult * usage_boost * wind_pass_mult * script_pass_mult
+
+    mu_pass = max(0.0, shrunk_pass * pass_mult)
+    sim_pass_yds = np.maximum(0.0, rng.normal(loc=mu_pass, scale=max(18.0, mu_pass * 0.28) * var_inflation, size=n_sims))
+
+    mu_pass_td = max(0.0, shrunk_ptd * pass_mult)
     sim_pass_tds = rng.poisson(lam=mu_pass_td, size=n_sims).astype(float)
 
-    mu_rush = max(0.0, rush_yds_pg * matchup_mult)
-    sim_rush_yds = np.maximum(0.0, rng.normal(loc=mu_rush, scale=max(8.0, mu_rush * 0.42), size=n_sims))
+    mu_rush = max(0.0, shrunk_rush * rush_mult)
+    sim_rush_yds = np.maximum(0.0, rng.normal(loc=mu_rush, scale=max(8.0, mu_rush * 0.42) * var_inflation, size=n_sims))
 
-    mu_rec = max(0.0, rec_pg * matchup_mult)
-    sim_rec = np.maximum(0.0, np.round(rng.normal(loc=mu_rec, scale=max(1.1, mu_rec * 0.36), size=n_sims)))
+    mu_rec = max(0.0, shrunk_rec * rec_mult)
+    sim_rec = np.maximum(0.0, np.round(rng.normal(loc=mu_rec, scale=max(1.1, mu_rec * 0.36) * var_inflation, size=n_sims)))
 
-    mu_rec_yds = max(0.0, rec_yds_pg * matchup_mult)
-    sim_rec_yds = np.maximum(0.0, rng.normal(loc=mu_rec_yds, scale=max(12.0, mu_rec_yds * 0.44), size=n_sims))
+    mu_rec_yds = max(0.0, shrunk_recy * rec_mult)
+    sim_rec_yds = np.maximum(0.0, rng.normal(loc=mu_rec_yds, scale=max(12.0, mu_rec_yds * 0.44) * var_inflation, size=n_sims))
 
-    mu_td = max(0.0, tds_pg * matchup_mult)
+    mu_td = max(0.0, shrunk_td * def_mult * usage_boost)
     sim_tds = rng.poisson(lam=mu_td, size=n_sims).astype(float)
 
     sim_ppr = (
@@ -162,11 +198,6 @@ def run_player_backtest(
     seed: int = 42,
     player_filter: str = "ALL",
 ) -> pd.DataFrame:
-    """
-    Walk-forward out-of-sample weekly backtest:
-    For each week W >= 3, uses ONLY prior weeks (< W) rolling averages + opponent def EPA
-    to simulate a benchmark market line and grade whether the model's pick hit.
-    """
     def_map = df_teams.set_index("team")["def_epa"].to_dict()
     logs = df_logs.copy()
     if player_filter != "ALL":
@@ -177,11 +208,9 @@ def run_player_backtest(
         "Rushing Yards": "rush_yds",
         "Receptions": "rec",
         "Receiving Yards": "rec_yds",
-        "Anytime TD (0.5)": "tds",
     }
     stat_col = col_lookup.get(prop_stat, "rec_yds")
 
-    # Filter to relevant position for clean signal
     if prop_stat == "Passing Yards":
         logs = logs[logs["pos"] == "QB"]
     elif prop_stat == "Rushing Yards":
@@ -199,11 +228,10 @@ def run_player_backtest(
             prior = p_df.iloc[:i]
             row = p_df.iloc[i]
 
-            # Market benchmark line = prior season rolling average rounded to .5
             prior_avg = float(prior[stat_col].mean())
-            if prop_stat != "Anytime TD (0.5)" and prior_avg < 12.0:
+            if prior_avg < 12.0:
                 continue
-            bench_line = 0.5 if prop_stat == "Anytime TD (0.5)" else max(0.5, round(prior_avg) - 0.5)
+            bench_line = max(0.5, round(prior_avg) - 0.5)
             opp_epa = float(def_map.get(row["opp"], 0.0))
 
             sim = run_nfl_player_monte_carlo(
@@ -221,17 +249,17 @@ def run_player_backtest(
                 n_sims=n_sims,
                 seed=seed + i,
                 min_conf=min_conf,
+                games_played=len(prior),
             )
 
             actual_val = float(row[stat_col])
             if actual_val == bench_line:
-                continue  # Push
+                continue
 
             pick_side = sim["rec_side"]
             pick_prob = sim["over_prob"] if pick_side == "OVER" else sim["under_prob"]
             hit = (actual_val > bench_line) if pick_side == "OVER" else (actual_val < bench_line)
 
-            # Brier score on Over outcome
             actual_over = 1.0 if actual_val > bench_line else 0.0
             brier = (sim["over_prob"] - actual_over) ** 2
 
@@ -249,7 +277,7 @@ def run_player_backtest(
                 "Qualified": pick_prob >= min_conf,
                 "Result": "✅ HIT" if hit else "❌ MISS",
                 "Hit_Bool": int(hit),
-                "Profit_Units": 0.909 if hit else -1.0,  # Standard -110 odds
+                "Profit_Units": 0.909 if hit else -1.0,
                 "Brier": brier,
             })
 
