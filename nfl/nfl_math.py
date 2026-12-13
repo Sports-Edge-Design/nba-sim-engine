@@ -1,4 +1,26 @@
 import numpy as np
+import pandas as pd
+
+
+def classify_hit_signal(over_prob: float, under_prob: float, min_conf: float = 0.62) -> tuple[str, str, float]:
+    """Returns (Recommended Side, Hit Signal Tier, Edge Confidence %)."""
+    if over_prob >= under_prob:
+        side = "OVER"
+        prob = over_prob
+    else:
+        side = "UNDER"
+        prob = under_prob
+
+    # Implied break-even at -110 is 52.38%
+    edge = (prob - 0.5238) * 100.0
+    if prob >= min_conf:
+        tier = "🔥 STRONG HIT"
+    elif prob >= 0.56:
+        tier = "✅ SOLID LEAN"
+    else:
+        tier = "⚪ PASS / COIN-FLIP"
+    return side, tier, edge
+
 
 def run_nfl_monte_carlo(
     home_epa_off: float,
@@ -13,7 +35,6 @@ def run_nfl_monte_carlo(
     n_sims: int = 10000,
     seed: int = 42,
 ) -> dict:
-    """Vectorized NFL team matchup Monte Carlo simulator."""
     rng = np.random.default_rng(seed)
 
     home_plays = np.clip(rng.normal(loc=(home_pace + away_pace) / 2.0, scale=4.5, size=n_sims), 45, 85)
@@ -62,41 +83,30 @@ def run_nfl_player_monte_carlo(
     prop_stat: str = "Receiving Yards",
     n_sims: int = 10000,
     seed: int = 42,
+    min_conf: float = 0.62,
 ) -> dict:
-    """
-    Simulates player-level NFL box score distributions across n_sims games,
-    adjusted for opponent defensive EPA/play and custom usage multipliers.
-    """
     rng = np.random.default_rng(seed)
 
-    # Opponent defensive adjustment: positive opp_def_epa means weaker defense (+yards)
     matchup_mult = np.clip(1.0 + (opp_def_epa * 0.85), 0.78, 1.25) * usage_boost
 
-    # Passing Yards (QB)
     mu_pass = max(0.0, pass_yds_pg * matchup_mult)
     sim_pass_yds = np.maximum(0.0, rng.normal(loc=mu_pass, scale=max(18.0, mu_pass * 0.28), size=n_sims))
 
-    # Passing TDs (Poisson-gamma style variance)
     mu_pass_td = max(0.0, pass_tds_pg * matchup_mult)
     sim_pass_tds = rng.poisson(lam=mu_pass_td, size=n_sims).astype(float)
 
-    # Rushing Yards (RB / QB)
     mu_rush = max(0.0, rush_yds_pg * matchup_mult)
     sim_rush_yds = np.maximum(0.0, rng.normal(loc=mu_rush, scale=max(8.0, mu_rush * 0.42), size=n_sims))
 
-    # Receptions (WR / TE / RB)
     mu_rec = max(0.0, rec_pg * matchup_mult)
     sim_rec = np.maximum(0.0, np.round(rng.normal(loc=mu_rec, scale=max(1.1, mu_rec * 0.36), size=n_sims)))
 
-    # Receiving Yards (WR / TE / RB)
     mu_rec_yds = max(0.0, rec_yds_pg * matchup_mult)
     sim_rec_yds = np.maximum(0.0, rng.normal(loc=mu_rec_yds, scale=max(12.0, mu_rec_yds * 0.44), size=n_sims))
 
-    # Anytime Rush+Rec TDs
     mu_td = max(0.0, tds_pg * matchup_mult)
     sim_tds = rng.poisson(lam=mu_td, size=n_sims).astype(float)
 
-    # Fantasy Points (PPR)
     sim_ppr = (
         sim_pass_yds * 0.04
         + sim_pass_tds * 4.0
@@ -120,6 +130,7 @@ def run_nfl_player_monte_carlo(
 
     over_prob = float(np.mean(target_dist > prop_line))
     under_prob = float(np.mean(target_dist < prop_line))
+    rec_side, hit_tier, edge_pct = classify_hit_signal(over_prob, under_prob, min_conf=min_conf)
 
     return {
         "pass_yds_mean": float(np.mean(sim_pass_yds)),
@@ -135,5 +146,111 @@ def run_nfl_player_monte_carlo(
         "p90": float(np.percentile(target_dist, 90)),
         "over_prob": over_prob,
         "under_prob": under_prob,
+        "rec_side": rec_side,
+        "hit_tier": hit_tier,
+        "edge_pct": edge_pct,
         "target_dist": target_dist,
     }
+
+
+def run_player_backtest(
+    df_logs: pd.DataFrame,
+    df_teams: pd.DataFrame,
+    prop_stat: str = "Receiving Yards",
+    min_conf: float = 0.62,
+    n_sims: int = 4000,
+    seed: int = 42,
+    player_filter: str = "ALL",
+) -> pd.DataFrame:
+    """
+    Walk-forward out-of-sample weekly backtest:
+    For each week W >= 3, uses ONLY prior weeks (< W) rolling averages + opponent def EPA
+    to simulate a benchmark market line and grade whether the model's pick hit.
+    """
+    def_map = df_teams.set_index("team")["def_epa"].to_dict()
+    logs = df_logs.copy()
+    if player_filter != "ALL":
+        logs = logs[logs["player"] == player_filter]
+
+    col_lookup = {
+        "Passing Yards": "pass_yds",
+        "Rushing Yards": "rush_yds",
+        "Receptions": "rec",
+        "Receiving Yards": "rec_yds",
+        "Anytime TD (0.5)": "tds",
+    }
+    stat_col = col_lookup.get(prop_stat, "rec_yds")
+
+    # Filter to relevant position for clean signal
+    if prop_stat == "Passing Yards":
+        logs = logs[logs["pos"] == "QB"]
+    elif prop_stat == "Rushing Yards":
+        logs = logs[logs["pos"].isin(["RB", "QB"])]
+    elif prop_stat in ("Receptions", "Receiving Yards"):
+        logs = logs[logs["pos"].isin(["WR", "TE", "RB"])]
+
+    results = []
+    for player, p_df in logs.groupby("player"):
+        p_df = p_df.sort_values("week").reset_index(drop=True)
+        if len(p_df) < 4:
+            continue
+
+        for i in range(3, len(p_df)):
+            prior = p_df.iloc[:i]
+            row = p_df.iloc[i]
+
+            # Market benchmark line = prior season rolling average rounded to .5
+            prior_avg = float(prior[stat_col].mean())
+            if prop_stat != "Anytime TD (0.5)" and prior_avg < 12.0:
+                continue
+            bench_line = 0.5 if prop_stat == "Anytime TD (0.5)" else max(0.5, round(prior_avg) - 0.5)
+            opp_epa = float(def_map.get(row["opp"], 0.0))
+
+            sim = run_nfl_player_monte_carlo(
+                position=row["pos"],
+                pass_yds_pg=float(prior["pass_yds"].mean()),
+                pass_tds_pg=float(prior["pass_tds"].mean()),
+                rush_yds_pg=float(prior["rush_yds"].mean()),
+                rec_pg=float(prior["rec"].mean()),
+                rec_yds_pg=float(prior["rec_yds"].mean()),
+                tds_pg=float(prior["tds"].mean()),
+                opp_def_epa=opp_epa,
+                usage_boost=1.0,
+                prop_line=bench_line,
+                prop_stat=prop_stat,
+                n_sims=n_sims,
+                seed=seed + i,
+                min_conf=min_conf,
+            )
+
+            actual_val = float(row[stat_col])
+            if actual_val == bench_line:
+                continue  # Push
+
+            pick_side = sim["rec_side"]
+            pick_prob = sim["over_prob"] if pick_side == "OVER" else sim["under_prob"]
+            hit = (actual_val > bench_line) if pick_side == "OVER" else (actual_val < bench_line)
+
+            # Brier score on Over outcome
+            actual_over = 1.0 if actual_val > bench_line else 0.0
+            brier = (sim["over_prob"] - actual_over) ** 2
+
+            results.append({
+                "Week": int(row["week"]),
+                "Player": player,
+                "Pos": row["pos"],
+                "Opp": row["opp"],
+                "Stat": prop_stat,
+                "Bench Line": bench_line,
+                "Projected": round(sim["target_mean"], 1),
+                "Actual": round(actual_val, 1),
+                "Pick": pick_side,
+                "Conf %": round(pick_prob * 100, 1),
+                "Qualified": pick_prob >= min_conf,
+                "Result": "✅ HIT" if hit else "❌ MISS",
+                "Hit_Bool": int(hit),
+                "Profit_Units": 0.909 if hit else -1.0,  # Standard -110 odds
+                "Brier": brier,
+            })
+
+    return pd.DataFrame(results)
