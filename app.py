@@ -7,11 +7,6 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from scipy.stats import norm, nbinom
-
-st.set_page_config(page_title="NBA/NFL Monte Carlo Engine", page_icon="", layout="wide")
-
-# ==========================================
-# FUTURISTIC CYBER-HUD VISUAL THEME (CSS)
 # ==========================================
 st.markdown(
     """
