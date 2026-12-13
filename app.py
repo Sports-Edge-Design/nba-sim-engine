@@ -7,6 +7,11 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from scipy.stats import norm, nbinom
+
+st.set_page_config(page_title="NBA/NFL Monte Carlo Engine", page_icon="", layout="wide")
+
+# ==========================================
+# FUTURISTIC CYBER-HUD VISUAL THEME (CSS)
 # ==========================================
 st.markdown(
     """
@@ -797,7 +802,7 @@ def render_nav_bar(team_injuries):
     with b1:
         st.button("📊 Stats & Sims", on_click=go_to_stats, use_container_width=True, disabled=(cur == "stats"), key=f"{cur}_nav1")
     with b2:
-        st.button("🎯 Backtesting & Calibration", on_click=go_to_backtest, use_container_width=True, disabled=(cur == "backtest"), key=f"{cur}_nav2")
+        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(cur == "backtest"), key=f"{cur}_nav2")
     with b3:
         st.button("🏆 DFS Prop Lines", on_click=go_to_fantasy, use_container_width=True, disabled=(cur == "fantasy"), key=f"{cur}_nav3")
     with b4:
@@ -1147,19 +1152,7 @@ def build_statistical_evidence(sim_res: dict, stat_code: str, line_val: float, d
     #==========================================
 # 2. SIDEBAR CONTROLS
 # ==========================================
-st.sidebar.markdown("### 🏆 League Engine")
-selected_sport = st.sidebar.selectbox(
-    "Select Sport",
-    ["🏀 NBA", "🏈 NFL"],
-    key="active_sport_selector",
-)
-st.sidebar.markdown("---")
-if selected_sport == "🏈 NFL":
-    from nfl.nfl_engine import run_nfl_suite
-    run_nfl_suite()
-    st.stop()
-
-if st.sidebar.button("🔄 Refresh Live Injuries & Schedule", key="nba_refresh_live_btn", use_container_width=True):
+if st.sidebar.button("🔄 Refresh Live Injuries & Schedule", use_container_width=True):
     get_live_injuries_and_news.clear()
     get_upcoming_slate.clear()
     st.rerun()
