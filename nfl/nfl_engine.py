@@ -1,45 +1,227 @@
-import datetime
 import streamlit as st
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from nfl.nfl_data import load_nfl_team_metrics, load_nfl_player_metrics, load_nfl_weekly_logs
+from nfl.nfl_data import (
+    load_nfl_team_metrics,
+    load_nfl_player_metrics,
+    load_nfl_weekly_logs,
+    load_nfl_slate_matchups,
+)
 from nfl.nfl_math import run_nfl_monte_carlo, run_nfl_player_monte_carlo, run_player_backtest
 
 
+@st.cache_data(ttl=1800)
+def build_nfl_slate_edges(
+    df_players: pd.DataFrame,
+    df_teams: pd.DataFrame,
+    df_logs: pd.DataFrame,
+    slate_pairs: list[tuple[str, str]],
+    n_sims: int = 10000,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """
+    Simulates all active NFL slate players across all relevant prop markets,
+    computing Direction (OVER/UNDER), Edge, Sim Prob %, and Last-10 Game Hit %.
+    """
+    def_map = df_teams.set_index("team")["def_epa"].to_dict()
+    opp_lookup = {}
+    matchup_lookup = {}
+    for away, home in slate_pairs:
+        opp_lookup[away] = home
+        opp_lookup[home] = away
+        matchup_lookup[away] = f"{away} @ {home}"
+        matchup_lookup[home] = f"{away} @ {home}"
+
+    # Precompute L10 game logs per player
+    logs_sorted = df_logs.sort_values(["player", "week"])
+    logs_sorted["rush_rec"] = logs_sorted["rush_yds"] + logs_sorted["rec_yds"]
+
+    rows = []
+    for idx, prow in df_players.iterrows():
+        team = prow["team"]
+        if team not in opp_lookup:
+            continue
+        opp = opp_lookup[team]
+        matchup_str = matchup_lookup[team]
+        opp_def_epa = float(def_map.get(opp, 0.0))
+        pos = prow["pos"]
+        player = prow["player"]
+
+        p_logs = logs_sorted[logs_sorted["player"] == player].tail(10)
+
+        # Define markets per position + realistic benchmark market lines
+        markets = []
+        if pos == "QB":
+            if prow["pass_yds"] >= 140:
+                # Slight variance around season avg so realistic edges emerge vs opponent defense
+                line_py = round(prow["pass_yds"] * (1.0 - opp_def_epa * 0.25)) - 0.5
+                markets.append(("PASS YDS", "Passing Yards", line_py, "pass_yds"))
+            if prow["rush_yds"] >= 15:
+                line_ry = round(prow["rush_yds"]) - 0.5
+                markets.append(("RUSH YDS", "Rushing Yards", line_ry, "rush_yds"))
+        elif pos == "RB":
+            if prow["rush_yds"] >= 35:
+                line_ry = round(prow["rush_yds"] * (1.0 - opp_def_epa * 0.25)) - 0.5
+                markets.append(("RUSH YDS", "Rushing Yards", line_ry, "rush_yds"))
+            if (prow["rush_yds"] + prow["rec_yds"]) >= 50:
+                line_rr = round((prow["rush_yds"] + prow["rec_yds"]) * (1.0 - opp_def_epa * 0.20)) - 0.5
+                markets.append(("RUSH+REC", "Rush + Rec Yards", line_rr, "rush_rec"))
+            if prow["rec"] >= 2.0:
+                line_rec = max(1.5, round(prow["rec"]) - 0.5)
+                markets.append(("REC", "Receptions", line_rec, "rec"))
+            markets.append(("TD", "Anytime TD (0.5)", 0.5, "tds"))
+        else:  # WR / TE
+            if prow["rec_yds"] >= 30:
+                line_recy = round(prow["rec_yds"] * (1.0 - opp_def_epa * 0.25)) - 0.5
+                markets.append(("REC YDS", "Receiving Yards", line_recy, "rec_yds"))
+            if prow["rec"] >= 2.5:
+                line_rec = max(1.5, round(prow["rec"]) - 0.5)
+                markets.append(("REC", "Receptions", line_rec, "rec"))
+            markets.append(("TD", "Anytime TD (0.5)", 0.5, "tds"))
+
+        for short_stat, full_stat, line_val, log_col in markets:
+            sim = run_nfl_player_monte_carlo(
+                position=pos,
+                pass_yds_pg=float(prow["pass_yds"]),
+                pass_tds_pg=float(prow["pass_tds"]),
+                rush_yds_pg=float(prow["rush_yds"]),
+                rec_pg=float(prow["rec"]),
+                rec_yds_pg=float(prow["rec_yds"]),
+                tds_pg=float(prow["tds"]),
+                opp_def_epa=opp_def_epa,
+                usage_boost=1.0,
+                prop_line=float(line_val),
+                prop_stat=full_stat,
+                n_sims=n_sims,
+                seed=int(seed + idx),
+            )
+
+            over_p = sim["over_prob"]
+            under_p = sim["under_prob"]
+            if over_p >= under_p:
+                direction = "OVER"
+                sim_prob = over_p * 100.0
+                l10_hit = (p_logs[log_col] > line_val).mean() * 100.0 if not p_logs.empty else 50.0
+            else:
+                direction = "UNDER"
+                sim_prob = under_p * 100.0
+                l10_hit = (p_logs[log_col] < line_val).mean() * 100.0 if not p_logs.empty else 50.0
+
+            proj_mean = sim["target_mean"]
+            edge_val = proj_mean - line_val
+
+            rows.append({
+                "PLAYER": player,
+                "MATCHUP": matchup_str,
+                "STAT": short_stat,
+                "DIRECTION": direction,
+                "LINE": round(float(line_val), 1),
+                "PROJ MEAN": round(float(proj_mean), 1),
+                "EDGE": round(float(edge_val), 1),
+                "SIM PROB %": round(float(sim_prob), 1),
+                "L10 HIT %": f"{int(round(l10_hit))}%",
+            })
+
+    if not rows:
+        return pd.DataFrame()
+    return pd.DataFrame(rows).sort_values("SIM PROB %", ascending=False).reset_index(drop=True)
+
+
 def run_nfl_suite():
-    st.markdown(
-        "<h1 style='font-family:Orbitron,sans-serif;color:#38bdf8;margin-bottom:0;'>🏈 NFL MONTE CARLO ENGINE</h1>"
-        "<p style='color:#94a3b8;margin-top:4px;'>Matchup Simulator, Player Prop Snapshots & Walk-Forward Backtester</p>",
-        unsafe_allow_html=True,
-    )
-
-    if "nfl_snapshots" not in st.session_state:
-        st.session_state["nfl_snapshots"] = []
-
     with st.sidebar:
-        st.header("⚙️ Global Engine Controls")
+        st.header("⚙️ NFL Engine Controls")
         season = st.selectbox("Data Season", [2026, 2025, 2024], index=0, key="nfl_season")
-        n_sims = st.select_slider("Simulations", options=[2500, 5000, 10000, 25000, 50000], value=10000, key="nfl_nsims")
-        min_conf_pct = st.slider("Strong Hit Threshold (%)", 55, 75, 62, 1, key="nfl_min_conf")
-        min_conf = min_conf_pct / 100.0
         hfa = st.slider("Home Field Advantage (pts)", 0.0, 4.0, 1.8, 0.1, key="nfl_hfa")
         seed = st.number_input("Random Seed", min_value=1, max_value=99999, value=42, step=1, key="nfl_seed")
-        st.divider()
-        st.caption(f"📸 Saved Snapshots: **{len(st.session_state['nfl_snapshots'])}**")
 
     df_teams = load_nfl_team_metrics(season=season)
     df_players = load_nfl_player_metrics(season=season)
     df_logs = load_nfl_weekly_logs(season=season)
+    slate_pairs = load_nfl_slate_matchups(season=season)
     team_list = df_teams["team"].tolist()
 
-    tab_game, tab_player, tab_snap, tab_backtest = st.tabs([
-        "🏈 Game Matchup",
-        "🎯 Player Props",
-        f"📸 Snapshot & Strong Hits ({len(st.session_state['nfl_snapshots'])})",
+    tab_edges, tab_game, tab_player, tab_backtest = st.tabs([
+        "⚡ Slate Edges & Top DFS Picks",
+        "🏈 Game Matchup Simulator",
+        "🎯 Single Player Prop Lab",
         "📈 Historical Backtest",
     ])
 
-    # ================= TAB 1: GAME MATCHUP =================
+    # ================= TAB 1: SLATE EDGES & TOP DFS PICKS (NBA-STYLE BOARD) =================
+    with tab_edges:
+        st.markdown(
+            "<h1 style='font-family:Orbitron,sans-serif;color:#f8fafc;margin-bottom:8px;'>⚡ Slate Edges & Top DFS Picks</h1>",
+            unsafe_allow_html=True,
+        )
+
+        ctrl1, ctrl2, ctrl3 = st.columns([1.2, 2.2, 1.2])
+        with ctrl1:
+            min_prob = st.slider("Min Sim Win Probability (%)", 50, 85, 58, 1, key="nfl_edge_min_prob")
+        with ctrl2:
+            all_markets = ["PASS YDS", "RUSH YDS", "REC YDS", "REC", "RUSH+REC", "TD"]
+            selected_markets = st.multiselect(
+                "Filter Markets",
+                options=all_markets,
+                default=all_markets,
+                key="nfl_edge_markets",
+            )
+        with ctrl3:
+            sims_per_prop = st.selectbox(
+                "Simulations per Prop",
+                options=[2500, 5000, 10000, 25000],
+                index=2,
+                key="nfl_edge_nsims",
+            )
+
+        edges_df = build_nfl_slate_edges(
+            df_players=df_players,
+            df_teams=df_teams,
+            df_logs=df_logs,
+            slate_pairs=slate_pairs,
+            n_sims=int(sims_per_prop),
+            seed=int(seed),
+        )
+
+        if not edges_df.empty:
+            filtered = edges_df[
+                (edges_df["SIM PROB %"] >= float(min_prob))
+                & (edges_df["STAT"].isin(selected_markets))
+            ].reset_index(drop=True)
+        else:
+            filtered = pd.DataFrame()
+
+        # 4 KPI Cards matching NBA Slate Edges layout
+        k1, k2, k3, k4 = st.columns(4)
+        qual_count = len(filtered)
+        k1.metric("Qualifying Edges", f"{qual_count}")
+
+        if qual_count > 0:
+            top_row = filtered.iloc[0]
+            top_label = f"{top_row['PLAYER']} ({top_row['STAT']})"
+            top_sub = f"{top_row['DIRECTION']} {top_row['LINE']} ({top_row['SIM PROB %']:.1f}%)"
+            lock_count = int((filtered["SIM PROB %"] >= 62.0).sum())
+            over_count = int((filtered["DIRECTION"] == "OVER").sum())
+            under_count = int((filtered["DIRECTION"] == "UNDER").sum())
+        else:
+            top_label = "None"
+            top_sub = "Lower filter %"
+            lock_count = 0
+            over_count, under_count = 0, 0
+
+        k2.metric("Top Edge Play", top_label, top_sub)
+        k3.metric("62%+ Lock Plays", f"{lock_count}")
+        k4.metric("Over / Under Split", f"{over_count}O / {under_count}U")
+
+        st.markdown("### 🔥 Highest-Probability Slate Edges")
+        if not filtered.empty:
+            st.dataframe(filtered, use_container_width=True, height=560, hide_index=True)
+            csv_edges = filtered.to_csv(index=False).encode("utf-8")
+            st.download_button("⬇️ Export Slate Edges (CSV)", csv_edges, "nfl_slate_edges.csv", "text/csv", key="nfl_edges_csv")
+        else:
+            st.info("No props match the current probability and market filters. Lower **Min Sim Win Probability (%)** or select more markets.")
+
+    # ================= TAB 2: GAME MATCHUP SIMULATOR =================
     with tab_game:
         col1, col2 = st.columns(2)
         with col1:
@@ -77,7 +259,7 @@ def run_nfl_suite():
             home_field_adv=hfa,
             spread_line=spread_line,
             total_line=total_line,
-            n_sims=n_sims,
+            n_sims=int(sims_per_prop),
             seed=int(seed),
         )
 
@@ -117,7 +299,7 @@ def run_nfl_suite():
             )
             st.plotly_chart(fig_total, use_container_width=True, key="nfl_total_chart")
 
-    # ================= TAB 2: PLAYER PROPS =================
+    # ================= TAB 3: SINGLE PLAYER PROP LAB =================
     with tab_player:
         p_col1, p_col2, p_col3 = st.columns([2, 1, 1])
         player_options = ["Custom Player"] + df_players["player"].tolist()
@@ -131,7 +313,6 @@ def run_nfl_suite():
         if selected_player != "Custom Player":
             prow = df_players[df_players["player"] == selected_player].iloc[0]
             default_pos = prow["pos"]
-            player_team = prow["team"]
             default_pass_yds = float(round(prow["pass_yds"], 1))
             default_pass_tds = float(round(prow["pass_tds"], 2))
             default_rush_yds = float(round(prow["rush_yds"], 1))
@@ -139,7 +320,7 @@ def run_nfl_suite():
             default_rec_yds = float(round(prow["rec_yds"], 1))
             default_tds = float(round(prow["tds"], 2))
         else:
-            default_pos, player_team = "WR", "FA"
+            default_pos = "WR"
             default_pass_yds, default_pass_tds = 0.0, 0.0
             default_rush_yds, default_rec, default_rec_yds, default_tds = 5.0, 5.5, 72.0, 0.50
 
@@ -191,9 +372,9 @@ def run_nfl_suite():
             usage_boost=usage_boost,
             prop_line=prop_line,
             prop_stat=prop_stat,
-            n_sims=n_sims,
+            n_sims=int(sims_per_prop),
             seed=int(seed),
-            min_conf=min_conf,
+            min_conf=min_prob / 100.0,
         )
 
         st.divider()
@@ -203,29 +384,11 @@ def run_nfl_suite():
         pm3.metric("Hit Signal Grade", f"{p_res['hit_tier']}", f"Lean: {p_res['rec_side']} {prop_line:.1f}")
         pm4.metric("Floor / Ceiling (P10–P90)", f"{p_res['p10']:.1f} – {p_res['p90']:.1f}", f"PPR: {p_res['ppr_mean']:.1f} pts")
 
-        if st.button("📸 Capture Player Projection to Snapshot Board", type="primary", key="nfl_capture_snap_btn"):
-            best_prob = max(p_res["over_prob"], p_res["under_prob"]) * 100.0
-            st.session_state["nfl_snapshots"].append({
-                "Time": datetime.datetime.now().strftime("%H:%M:%S"),
-                "Player": selected_player,
-                "Team": player_team,
-                "Pos": pos,
-                "Opp": opp_team,
-                "Market": prop_stat,
-                "Line": prop_line,
-                "Projected": round(p_res["target_mean"], 1),
-                "Pick": p_res["rec_side"],
-                "Hit Prob %": round(best_prob, 1),
-                "Edge %": round(p_res["edge_pct"], 1),
-                "Signal": p_res["hit_tier"],
-            })
-            st.success(f"Saved {selected_player} ({p_res['rec_side']} {prop_line} {prop_stat}) to Snapshot Board!")
-
         fig_prop = go.Figure()
         fig_prop.add_trace(go.Histogram(x=p_res["target_dist"], nbinsx=40, marker_color="#38bdf8", opacity=0.85, name=prop_stat))
         fig_prop.add_vline(x=prop_line, line_dash="dash", line_color="#10b981", annotation_text=f"Line ({prop_line:.1f})")
         fig_prop.update_layout(
-            title=f"{selected_player} — {prop_stat} Simulation Distribution ({n_sims:,} runs)",
+            title=f"{selected_player} — {prop_stat} Simulation Distribution ({sims_per_prop:,} runs)",
             xaxis_title=prop_stat,
             yaxis_title="Simulated Games",
             template="plotly_dark",
@@ -233,70 +396,6 @@ def run_nfl_suite():
             plot_bgcolor="rgba(15,23,42,0.6)",
         )
         st.plotly_chart(fig_prop, use_container_width=True, key="nfl_player_prop_chart")
-
-    # ================= TAB 3: SNAPSHOT & STRONG HITS BOARD =================
-    with tab_snap:
-        st.subheader("📸 Snapshot Board & High-Probability Slate Scanner")
-        s_col1, s_col2, s_col3 = st.columns([2, 1, 1])
-        with s_col1:
-            scan_opp = st.selectbox("Target Opponent Defense for Slate Scan", team_list, index=team_list.index("CAR"), key="nfl_scan_opp")
-        with s_col2:
-            st.write("")
-            if st.button("⚡ Auto-Scan Strong Hits", type="primary", key="nfl_auto_scan_btn"):
-                opp_epa_scan = float(df_teams[df_teams["team"] == scan_opp].iloc[0]["def_epa"])
-                for _, prow in df_players.head(35).iterrows():
-                    pos_s = prow["pos"]
-                    stat_s = "Passing Yards" if pos_s == "QB" else ("Rushing Yards" if pos_s == "RB" else "Receiving Yards")
-                    base_val = prow["pass_yds"] if pos_s == "QB" else (prow["rush_yds"] if pos_s == "RB" else prow["rec_yds"])
-                    if base_val < 25.0:
-                        continue
-                    line_s = round(base_val) - 0.5
-                    sim_s = run_nfl_player_monte_carlo(
-                        position=pos_s,
-                        pass_yds_pg=float(prow["pass_yds"]),
-                        pass_tds_pg=float(prow["pass_tds"]),
-                        rush_yds_pg=float(prow["rush_yds"]),
-                        rec_pg=float(prow["rec"]),
-                        rec_yds_pg=float(prow["rec_yds"]),
-                        tds_pg=float(prow["tds"]),
-                        opp_def_epa=opp_epa_scan,
-                        usage_boost=1.0,
-                        prop_line=line_s,
-                        prop_stat=stat_s,
-                        n_sims=3000,
-                        seed=int(seed),
-                        min_conf=min_conf,
-                    )
-                    best_p = max(sim_s["over_prob"], sim_s["under_prob"])
-                    if best_p >= min_conf:
-                        st.session_state["nfl_snapshots"].append({
-                            "Time": datetime.datetime.now().strftime("%H:%M:%S"),
-                            "Player": prow["player"],
-                            "Team": prow["team"],
-                            "Pos": pos_s,
-                            "Opp": scan_opp,
-                            "Market": stat_s,
-                            "Line": line_s,
-                            "Projected": round(sim_s["target_mean"], 1),
-                            "Pick": sim_s["rec_side"],
-                            "Hit Prob %": round(best_p * 100.0, 1),
-                            "Edge %": round(sim_s["edge_pct"], 1),
-                            "Signal": sim_s["hit_tier"],
-                        })
-                st.rerun()
-        with s_col3:
-            st.write("")
-            if st.button("🗑️ Clear Board", key="nfl_clear_snap_btn"):
-                st.session_state["nfl_snapshots"] = []
-                st.rerun()
-
-        if st.session_state["nfl_snapshots"]:
-            snap_df = pd.DataFrame(st.session_state["nfl_snapshots"]).sort_values("Hit Prob %", ascending=False)
-            st.dataframe(snap_df, use_container_width=True, hide_index=True)
-            csv_data = snap_df.to_csv(index=False).encode("utf-8")
-            st.download_button("⬇️ Download Snapshot Board (CSV)", csv_data, "nfl_prop_snapshots.csv", "text/csv", key="nfl_snap_csv")
-        else:
-            st.info("No snapshots saved yet. Capture a player from the **Player Props** tab or click **⚡ Auto-Scan Strong Hits** above.")
 
     # ================= TAB 4: HISTORICAL BACKTEST =================
     with tab_backtest:
@@ -323,7 +422,7 @@ def run_nfl_suite():
                     df_logs=df_logs,
                     df_teams=df_teams,
                     prop_stat=bt_stat,
-                    min_conf=min_conf,
+                    min_conf=min_prob / 100.0,
                     n_sims=3000,
                     seed=int(seed),
                     player_filter=bt_player,
@@ -342,12 +441,11 @@ def run_nfl_suite():
             brier = float(active_df["Brier"].mean())
 
             bm1, bm2, bm3, bm4 = st.columns(4)
-            bm1.metric(f"Qualified Plays (≥{min_conf_pct}%)", f"{total_picks}", f"{wins}W - {total_picks - wins}L")
-            bm2.metric("Backtest Hit Rate", f"{hit_rate:.1f}%", f"Break-Even: 52.4%")
+            bm1.metric(f"Qualified Plays (≥{min_prob}%)", f"{total_picks}", f"{wins}W - {total_picks - wins}L")
+            bm2.metric("Backtest Hit Rate", f"{hit_rate:.1f}%", "Break-Even: 52.4%")
             bm3.metric("Net Profit (-110 Odds)", f"{net_units:+.2f} u", f"ROI: {roi_pct:+.1f}%")
             bm4.metric("Brier Calibration Score", f"{brier:.3f}", "Lower = Better (<0.25)")
 
-            # Cumulative Profit by Week Chart
             weekly_pnl = active_df.groupby("Week", as_index=False)["Profit_Units"].sum().sort_values("Week")
             weekly_pnl["Cumulative_Units"] = weekly_pnl["Profit_Units"].cumsum()
 
@@ -361,7 +459,7 @@ def run_nfl_suite():
             ))
             fig_bt.add_hline(y=0, line_dash="dash", line_color="#94a3b8")
             fig_bt.update_layout(
-                title=f"Cumulative Backtest Profit ({bt_stat} | ≥{min_conf_pct}% Confidence)",
+                title=f"Cumulative Backtest Profit ({bt_stat} | ≥{min_prob}% Confidence)",
                 xaxis_title="NFL Week",
                 yaxis_title="Cumulative Units",
                 template="plotly_dark",
@@ -372,4 +470,4 @@ def run_nfl_suite():
 
             st.dataframe(active_df.drop(columns=["Hit_Bool", "Profit_Units", "Brier"]), use_container_width=True, hide_index=True)
         else:
-            st.warning("No qualifying backtest games found for that filter. Try selecting **ALL** players or lowering the Strong Hit Threshold slider in the sidebar.")
+            st.warning("No qualifying backtest games found for that filter. Try selecting **ALL** players or lowering **Min Sim Win Probability (%)**.")
