@@ -6,13 +6,13 @@ from nfl.nfl_data import (
     load_nfl_team_metrics,
     load_nfl_player_metrics,
     load_nfl_weekly_logs,
-    load_nfl_slate_matchups,
+    load_nfl_slate_context,
+    load_nfl_injury_report,
 )
 from nfl.nfl_math import run_nfl_monte_carlo, run_nfl_player_monte_carlo, run_player_backtest
 
 
 def _dfs_round(val: float) -> float:
-    """Rounds to standard DFS half-point lines (e.g., 245.5, 64.5, 4.5)."""
     return max(0.5, float(np.floor(val)) + 0.5)
 
 
@@ -21,24 +21,58 @@ def build_nfl_slate_edges(
     df_players: pd.DataFrame,
     df_teams: pd.DataFrame,
     df_logs: pd.DataFrame,
-    slate_pairs: list[tuple[str, str]],
+    df_slate: pd.DataFrame,
+    df_inj: pd.DataFrame,
     n_sims: int = 10000,
     seed: int = 42,
 ) -> pd.DataFrame:
-    """
-    Builds realistic DFS-style NFL player prop projections & edges across active starters:
-    - Filters out low-snap bench players
-    - Uses Season + Last-5 weighted form vs Defense EPA to generate realistic DFS lines & edges
-    - Focuses on standard DFS markets: PASS YDS, PASS TDS, RUSH YDS, REC YDS, REC, RUSH+REC, FANTASY
-    """
     def_map = df_teams.set_index("team")["def_epa"].to_dict()
-    opp_lookup = {}
-    matchup_lookup = {}
-    for away, home in slate_pairs:
-        opp_lookup[away] = home
-        opp_lookup[home] = away
-        matchup_lookup[away] = f"{away} @ {home}"
-        matchup_lookup[home] = f"{away} @ {home}"
+
+    # Map team -> opponent, spread, wind, dome
+    team_ctx = {}
+    for _, srow in df_slate.iterrows():
+        away, home = srow["away"], srow["home"]
+        spread_h = float(srow.get("spread_home", 0.0))
+        wind = float(srow.get("wind", 6.0))
+        is_dome = str(srow.get("roof", "outdoors")).lower() in ("dome", "closed")
+        team_ctx[away] = {
+            "opp": home,
+            "matchup": f"{away} @ {home}",
+            "spread": -spread_h,  # Away spread is opposite of home spread
+            "wind": wind,
+            "is_dome": is_dome,
+        }
+        team_ctx[home] = {
+            "opp": away,
+            "matchup": f"{away} @ {home}",
+            "spread": spread_h,
+            "wind": wind,
+            "is_dome": is_dome,
+        }
+
+    # Build injury map & teammate usage boosts when WR1/RB1 is Out/IR
+    out_players = set()
+    questionable_players = set()
+    team_wr_boost = {}
+    team_rb_boost = {}
+
+    if not df_inj.empty:
+        for _, irow in df_inj.iterrows():
+            status = str(irow["status"]).strip().lower()
+            pname = str(irow["player"]).strip()
+            t = str(irow["team"]).strip()
+            p_pos = str(irow["pos"]).strip()
+            if status in ("out", "ir", "injured reserve", "doubtful", "suspended"):
+                out_players.add(pname)
+                # Check if player was a top starter on that team
+                match_p = df_players[(df_players["player"] == pname) & (df_players["team"] == t)]
+                if not match_p.empty:
+                    if p_pos in ("WR", "TE") and float(match_p.iloc[0]["rec_yds"]) >= 55.0:
+                        team_wr_boost[t] = min(1.22, team_wr_boost.get(t, 1.0) + 0.14)
+                    elif p_pos == "RB" and float(match_p.iloc[0]["rush_yds"]) >= 55.0:
+                        team_rb_boost[t] = min(1.24, team_rb_boost.get(t, 1.0) + 0.16)
+            elif status == "questionable":
+                questionable_players.add(pname)
 
     logs_sorted = df_logs.sort_values(["player", "week"]).copy()
     logs_sorted["rush_rec"] = logs_sorted["rush_yds"] + logs_sorted["rec_yds"]
@@ -54,16 +88,16 @@ def build_nfl_slate_edges(
     rows = []
     for idx, prow in df_players.iterrows():
         team = prow["team"]
-        if team not in opp_lookup:
+        player = prow["player"]
+        if team not in team_ctx or player in out_players:
             continue
 
         pos = prow["pos"]
-        player = prow["player"]
         p_logs = logs_sorted[logs_sorted["player"] == player]
-        if len(p_logs) < 3:
+        games_played = len(p_logs)
+        if games_played < 3:
             continue
 
-        # Filter to true DFS-eligible starters (skip deep bench / 0-touch players)
         if pos == "QB" and prow["pass_yds"] < 165.0:
             continue
         if pos == "RB" and (prow["rush_yds"] + prow["rec_yds"]) < 42.0:
@@ -71,11 +105,34 @@ def build_nfl_slate_edges(
         if pos in ("WR", "TE") and prow["rec_yds"] < 32.0:
             continue
 
-        opp = opp_lookup[team]
-        matchup_str = matchup_lookup[team]
+        ctx = team_ctx[team]
+        opp = ctx["opp"]
         opp_def_epa = float(def_map.get(opp, 0.0))
 
-        # Blend Season Mean (55%) + Last-5 Form (45%) for true projection vs static season DFS line
+        # Automatic depth-chart usage adjustment + Questionable tag dampener
+        usage_mult = 1.0
+        tags = []
+        if pos in ("WR", "TE") and team in team_wr_boost:
+            usage_mult *= team_wr_boost[team]
+            tags.append(f"+{int((team_wr_boost[team]-1)*100)}% WR1 Out")
+        elif pos == "RB" and team in team_rb_boost:
+            usage_mult *= team_rb_boost[team]
+            tags.append(f"+{int((team_rb_boost[team]-1)*100)}% RB1 Out")
+
+        if player in questionable_players:
+            usage_mult *= 0.93
+            tags.append("Q-Tag")
+        if not ctx["is_dome"] and ctx["wind"] >= 15.0:
+            tags.append(f"💨 {int(ctx['wind'])}mph")
+        if ctx["spread"] <= -7.0:
+            tags.append(f"Fav {ctx['spread']:+.1f}")
+        elif ctx["spread"] >= 7.0:
+            tags.append(f"Dog +{ctx['spread']:.1f}")
+        if games_played < 6:
+            tags.append(f"LowSample({games_played}g)")
+
+        context_str = " | ".join(tags) if tags else "Normal"
+
         recent5 = p_logs.tail(5)
         l10 = p_logs.tail(10)
 
@@ -86,7 +143,6 @@ def build_nfl_slate_edges(
         blend_rec_yds = 0.55 * float(prow["rec_yds"]) + 0.45 * float(recent5["rec_yds"].mean())
         blend_tds = 0.55 * float(prow["tds"]) + 0.45 * float(recent5["tds"].mean())
 
-        # Standard DFS books anchor lines closely to raw season average
         markets = []
         if pos == "QB":
             markets.append(("PASS YDS", "Passing Yards", _dfs_round(prow["pass_yds"]), "pass_yds"))
@@ -95,7 +151,6 @@ def build_nfl_slate_edges(
             if prow["rush_yds"] >= 18.0:
                 markets.append(("RUSH YDS", "Rushing Yards", _dfs_round(prow["rush_yds"]), "rush_yds"))
             markets.append(("FANTASY", "Fantasy Points (PPR)", _dfs_round(p_logs["fantasy"].mean()), "fantasy"))
-
         elif pos == "RB":
             if prow["rush_yds"] >= 35.0:
                 markets.append(("RUSH YDS", "Rushing Yards", _dfs_round(prow["rush_yds"]), "rush_yds"))
@@ -103,8 +158,7 @@ def build_nfl_slate_edges(
             if prow["rec"] >= 2.2:
                 markets.append(("REC", "Receptions", _dfs_round(prow["rec"]), "rec"))
             markets.append(("FANTASY", "Fantasy Points (PPR)", _dfs_round(p_logs["fantasy"].mean()), "fantasy"))
-
-        else:  # WR / TE
+        else:
             markets.append(("REC YDS", "Receiving Yards", _dfs_round(prow["rec_yds"]), "rec_yds"))
             if prow["rec"] >= 2.8:
                 markets.append(("REC", "Receptions", _dfs_round(prow["rec"]), "rec"))
@@ -120,11 +174,15 @@ def build_nfl_slate_edges(
                 rec_yds_pg=blend_rec_yds,
                 tds_pg=blend_tds,
                 opp_def_epa=opp_def_epa,
-                usage_boost=1.0,
+                usage_boost=usage_mult,
                 prop_line=float(line_val),
                 prop_stat=full_stat,
                 n_sims=n_sims,
                 seed=int(seed + idx),
+                games_played=games_played,
+                team_spread=ctx["spread"],
+                wind_mph=ctx["wind"],
+                is_dome=ctx["is_dome"],
             )
 
             over_p = sim["over_prob"]
@@ -138,14 +196,13 @@ def build_nfl_slate_edges(
                 sim_prob = under_p * 100.0
                 l10_hit = (l10[log_col] < line_val).mean() * 100.0
 
-            # Cap unrealistic 99%+ tail artifacts for clean DFS calibration
             sim_prob = min(92.5, sim_prob)
             proj_mean = sim["target_mean"]
             edge_val = proj_mean - line_val
 
             rows.append({
                 "PLAYER": player,
-                "MATCHUP": matchup_str,
+                "MATCHUP": ctx["matchup"],
                 "STAT": short_stat,
                 "DIRECTION": direction,
                 "LINE": round(float(line_val), 1),
@@ -153,6 +210,7 @@ def build_nfl_slate_edges(
                 "EDGE": round(float(edge_val), 1),
                 "SIM PROB %": round(float(sim_prob), 1),
                 "L10 HIT %": f"{int(round(l10_hit))}%",
+                "CONTEXT": context_str,
             })
 
     if not rows:
@@ -170,7 +228,8 @@ def run_nfl_suite():
     df_teams = load_nfl_team_metrics(season=season)
     df_players = load_nfl_player_metrics(season=season)
     df_logs = load_nfl_weekly_logs(season=season)
-    slate_pairs = load_nfl_slate_matchups(season=season)
+    df_slate = load_nfl_slate_context(season=season)
+    df_inj = load_nfl_injury_report(season=season)
     team_list = df_teams["team"].tolist()
 
     tab_edges, tab_game, tab_player, tab_backtest = st.tabs([
@@ -210,7 +269,8 @@ def run_nfl_suite():
             df_players=df_players,
             df_teams=df_teams,
             df_logs=df_logs,
-            slate_pairs=slate_pairs,
+            df_slate=df_slate,
+            df_inj=df_inj,
             n_sims=int(sims_per_prop),
             seed=int(seed),
         )
@@ -339,11 +399,12 @@ def run_nfl_suite():
         with p_col2:
             opp_team = st.selectbox("Opponent Defense", team_list, index=team_list.index("CAR"), key="nfl_player_opp")
         with p_col3:
-            usage_boost = st.slider("Usage / Volume Multiplier", 0.70, 1.35, 1.00, 0.05, key="nfl_player_usage")
+            usage_boost = st.slider("Injury / Depth Chart Usage Boost", 0.70, 1.35, 1.00, 0.05, key="nfl_player_usage")
 
         if selected_player != "Custom Player":
             prow = df_players[df_players["player"] == selected_player].iloc[0]
             default_pos = prow["pos"]
+            default_games = int(prow["games"])
             default_pass_yds = float(round(prow["pass_yds"], 1))
             default_pass_tds = float(round(prow["pass_tds"], 2))
             default_rush_yds = float(round(prow["rush_yds"], 1))
@@ -351,24 +412,28 @@ def run_nfl_suite():
             default_rec_yds = float(round(prow["rec_yds"], 1))
             default_tds = float(round(prow["tds"], 2))
         else:
-            default_pos = "WR"
+            default_pos, default_games = "WR", 10
             default_pass_yds, default_pass_tds = 0.0, 0.0
             default_rush_yds, default_rec, default_rec_yds, default_tds = 5.0, 5.5, 72.0, 0.50
 
         opp_def_epa = float(df_teams[df_teams["team"] == opp_team].iloc[0]["def_epa"])
 
-        with st.expander("🎛️ Player Per-Game Stat Inputs & Prop Line", expanded=True):
+        with st.expander("🎛️ Player Baselines, Weather, Game Script & Sample Size", expanded=True):
             i1, i2, i3, i4 = st.columns(4)
             with i1:
                 pos = st.selectbox("Position", ["QB", "RB", "WR", "TE"], index=["QB", "RB", "WR", "TE"].index(default_pos), key="nfl_p_pos")
                 pass_yds_in = st.number_input("Pass Yds / Game", 0.0, 450.0, default_pass_yds, 2.5, key="nfl_p_pass_yds")
                 pass_tds_in = st.number_input("Pass TDs / Game", 0.0, 5.0, default_pass_tds, 0.1, key="nfl_p_pass_tds")
+                games_in = st.number_input("Games Played (Sample Size)", 1, 17, default_games, 1, key="nfl_p_games")
             with i2:
                 rush_yds_in = st.number_input("Rush Yds / Game", 0.0, 200.0, default_rush_yds, 1.5, key="nfl_p_rush_yds")
                 rec_in = st.number_input("Receptions / Game", 0.0, 15.0, default_rec, 0.2, key="nfl_p_rec")
+                team_spread_in = st.number_input("Team Spread (-Fav / +Dog)", -21.0, 21.0, -3.0, 0.5, key="nfl_p_spread")
             with i3:
                 rec_yds_in = st.number_input("Rec Yds / Game", 0.0, 200.0, default_rec_yds, 1.5, key="nfl_p_rec_yds")
                 tds_in = st.number_input("Rush+Rec TDs / Game", 0.0, 3.0, default_tds, 0.05, key="nfl_p_tds")
+                wind_in = st.number_input("Wind Speed (mph)", 0.0, 45.0, 6.0, 1.0, key="nfl_p_wind")
+                is_dome_in = st.checkbox("Indoor / Dome Stadium", value=False, key="nfl_p_dome")
             with i4:
                 prop_options = [
                     "Passing Yards",
@@ -405,6 +470,10 @@ def run_nfl_suite():
             n_sims=int(sims_per_prop),
             seed=int(seed),
             min_conf=min_prob / 100.0,
+            games_played=int(games_in),
+            team_spread=float(team_spread_in),
+            wind_mph=float(wind_in),
+            is_dome=bool(is_dome_in),
         )
 
         st.divider()
@@ -430,7 +499,7 @@ def run_nfl_suite():
     # ================= TAB 4: HISTORICAL BACKTEST =================
     with tab_backtest:
         st.subheader("📈 Walk-Forward Historical Backtest Engine")
-        st.caption("Simulates every week out-of-sample using ONLY prior weeks' stats + opponent defensive EPA against rolling benchmark lines.")
+        st.caption("Simulates every week out-of-sample using ONLY prior weeks' stats + opponent defensive EPA + sample-size shrinkage.")
 
         b_col1, b_col2, b_col3 = st.columns([2, 2, 1])
         with b_col1:
@@ -501,4 +570,3 @@ def run_nfl_suite():
             st.dataframe(active_df.drop(columns=["Hit_Bool", "Profit_Units", "Brier"]), use_container_width=True, hide_index=True)
         else:
             st.warning("No qualifying backtest games found for that filter. Try selecting **ALL** players or lowering **Min Sim Win Probability (%)**.")
-    
