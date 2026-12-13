@@ -11,6 +11,11 @@ from nfl.nfl_data import (
 from nfl.nfl_math import run_nfl_monte_carlo, run_nfl_player_monte_carlo, run_player_backtest
 
 
+def _dfs_round(val: float) -> float:
+    """Rounds to standard DFS half-point lines (e.g., 245.5, 64.5, 4.5)."""
+    return max(0.5, float(np.floor(val)) + 0.5)
+
+
 @st.cache_data(ttl=1800)
 def build_nfl_slate_edges(
     df_players: pd.DataFrame,
@@ -21,8 +26,10 @@ def build_nfl_slate_edges(
     seed: int = 42,
 ) -> pd.DataFrame:
     """
-    Simulates all active NFL slate players across all relevant prop markets,
-    computing Direction (OVER/UNDER), Edge, Sim Prob %, and Last-10 Game Hit %.
+    Builds realistic DFS-style NFL player prop projections & edges across active starters:
+    - Filters out low-snap bench players
+    - Uses Season + Last-5 weighted form vs Defense EPA to generate realistic DFS lines & edges
+    - Focuses on standard DFS markets: PASS YDS, PASS TDS, RUSH YDS, REC YDS, REC, RUSH+REC, FANTASY
     """
     def_map = df_teams.set_index("team")["def_epa"].to_dict()
     opp_lookup = {}
@@ -33,62 +40,85 @@ def build_nfl_slate_edges(
         matchup_lookup[away] = f"{away} @ {home}"
         matchup_lookup[home] = f"{away} @ {home}"
 
-    # Precompute L10 game logs per player
-    logs_sorted = df_logs.sort_values(["player", "week"])
+    logs_sorted = df_logs.sort_values(["player", "week"]).copy()
     logs_sorted["rush_rec"] = logs_sorted["rush_yds"] + logs_sorted["rec_yds"]
+    logs_sorted["fantasy"] = (
+        logs_sorted["pass_yds"] * 0.04
+        + logs_sorted["pass_tds"] * 4.0
+        + logs_sorted["rush_yds"] * 0.10
+        + logs_sorted["rec"] * 1.0
+        + logs_sorted["rec_yds"] * 0.10
+        + logs_sorted["tds"] * 6.0
+    )
 
     rows = []
     for idx, prow in df_players.iterrows():
         team = prow["team"]
         if team not in opp_lookup:
             continue
+
+        pos = prow["pos"]
+        player = prow["player"]
+        p_logs = logs_sorted[logs_sorted["player"] == player]
+        if len(p_logs) < 3:
+            continue
+
+        # Filter to true DFS-eligible starters (skip deep bench / 0-touch players)
+        if pos == "QB" and prow["pass_yds"] < 165.0:
+            continue
+        if pos == "RB" and (prow["rush_yds"] + prow["rec_yds"]) < 42.0:
+            continue
+        if pos in ("WR", "TE") and prow["rec_yds"] < 32.0:
+            continue
+
         opp = opp_lookup[team]
         matchup_str = matchup_lookup[team]
         opp_def_epa = float(def_map.get(opp, 0.0))
-        pos = prow["pos"]
-        player = prow["player"]
 
-        p_logs = logs_sorted[logs_sorted["player"] == player].tail(10)
+        # Blend Season Mean (55%) + Last-5 Form (45%) for true projection vs static season DFS line
+        recent5 = p_logs.tail(5)
+        l10 = p_logs.tail(10)
 
-        # Define markets per position + realistic benchmark market lines
+        blend_pass_yds = 0.55 * float(prow["pass_yds"]) + 0.45 * float(recent5["pass_yds"].mean())
+        blend_pass_tds = 0.55 * float(prow["pass_tds"]) + 0.45 * float(recent5["pass_tds"].mean())
+        blend_rush_yds = 0.55 * float(prow["rush_yds"]) + 0.45 * float(recent5["rush_yds"].mean())
+        blend_rec = 0.55 * float(prow["rec"]) + 0.45 * float(recent5["rec"].mean())
+        blend_rec_yds = 0.55 * float(prow["rec_yds"]) + 0.45 * float(recent5["rec_yds"].mean())
+        blend_tds = 0.55 * float(prow["tds"]) + 0.45 * float(recent5["tds"].mean())
+
+        # Standard DFS books anchor lines closely to raw season average
         markets = []
         if pos == "QB":
-            if prow["pass_yds"] >= 140:
-                # Slight variance around season avg so realistic edges emerge vs opponent defense
-                line_py = round(prow["pass_yds"] * (1.0 - opp_def_epa * 0.25)) - 0.5
-                markets.append(("PASS YDS", "Passing Yards", line_py, "pass_yds"))
-            if prow["rush_yds"] >= 15:
-                line_ry = round(prow["rush_yds"]) - 0.5
-                markets.append(("RUSH YDS", "Rushing Yards", line_ry, "rush_yds"))
+            markets.append(("PASS YDS", "Passing Yards", _dfs_round(prow["pass_yds"]), "pass_yds"))
+            if prow["pass_tds"] >= 1.1:
+                markets.append(("PASS TDS", "Passing TDs", 1.5, "pass_tds"))
+            if prow["rush_yds"] >= 18.0:
+                markets.append(("RUSH YDS", "Rushing Yards", _dfs_round(prow["rush_yds"]), "rush_yds"))
+            markets.append(("FANTASY", "Fantasy Points (PPR)", _dfs_round(p_logs["fantasy"].mean()), "fantasy"))
+
         elif pos == "RB":
-            if prow["rush_yds"] >= 35:
-                line_ry = round(prow["rush_yds"] * (1.0 - opp_def_epa * 0.25)) - 0.5
-                markets.append(("RUSH YDS", "Rushing Yards", line_ry, "rush_yds"))
-            if (prow["rush_yds"] + prow["rec_yds"]) >= 50:
-                line_rr = round((prow["rush_yds"] + prow["rec_yds"]) * (1.0 - opp_def_epa * 0.20)) - 0.5
-                markets.append(("RUSH+REC", "Rush + Rec Yards", line_rr, "rush_rec"))
-            if prow["rec"] >= 2.0:
-                line_rec = max(1.5, round(prow["rec"]) - 0.5)
-                markets.append(("REC", "Receptions", line_rec, "rec"))
-            markets.append(("TD", "Anytime TD (0.5)", 0.5, "tds"))
+            if prow["rush_yds"] >= 35.0:
+                markets.append(("RUSH YDS", "Rushing Yards", _dfs_round(prow["rush_yds"]), "rush_yds"))
+            markets.append(("RUSH+REC", "Rush + Rec Yards", _dfs_round(prow["rush_yds"] + prow["rec_yds"]), "rush_rec"))
+            if prow["rec"] >= 2.2:
+                markets.append(("REC", "Receptions", _dfs_round(prow["rec"]), "rec"))
+            markets.append(("FANTASY", "Fantasy Points (PPR)", _dfs_round(p_logs["fantasy"].mean()), "fantasy"))
+
         else:  # WR / TE
-            if prow["rec_yds"] >= 30:
-                line_recy = round(prow["rec_yds"] * (1.0 - opp_def_epa * 0.25)) - 0.5
-                markets.append(("REC YDS", "Receiving Yards", line_recy, "rec_yds"))
-            if prow["rec"] >= 2.5:
-                line_rec = max(1.5, round(prow["rec"]) - 0.5)
-                markets.append(("REC", "Receptions", line_rec, "rec"))
-            markets.append(("TD", "Anytime TD (0.5)", 0.5, "tds"))
+            markets.append(("REC YDS", "Receiving Yards", _dfs_round(prow["rec_yds"]), "rec_yds"))
+            if prow["rec"] >= 2.8:
+                markets.append(("REC", "Receptions", _dfs_round(prow["rec"]), "rec"))
+            markets.append(("FANTASY", "Fantasy Points (PPR)", _dfs_round(p_logs["fantasy"].mean()), "fantasy"))
 
         for short_stat, full_stat, line_val, log_col in markets:
             sim = run_nfl_player_monte_carlo(
                 position=pos,
-                pass_yds_pg=float(prow["pass_yds"]),
-                pass_tds_pg=float(prow["pass_tds"]),
-                rush_yds_pg=float(prow["rush_yds"]),
-                rec_pg=float(prow["rec"]),
-                rec_yds_pg=float(prow["rec_yds"]),
-                tds_pg=float(prow["tds"]),
+                pass_yds_pg=blend_pass_yds,
+                pass_tds_pg=blend_pass_tds,
+                rush_yds_pg=blend_rush_yds,
+                rec_pg=blend_rec,
+                rec_yds_pg=blend_rec_yds,
+                tds_pg=blend_tds,
                 opp_def_epa=opp_def_epa,
                 usage_boost=1.0,
                 prop_line=float(line_val),
@@ -102,12 +132,14 @@ def build_nfl_slate_edges(
             if over_p >= under_p:
                 direction = "OVER"
                 sim_prob = over_p * 100.0
-                l10_hit = (p_logs[log_col] > line_val).mean() * 100.0 if not p_logs.empty else 50.0
+                l10_hit = (l10[log_col] > line_val).mean() * 100.0
             else:
                 direction = "UNDER"
                 sim_prob = under_p * 100.0
-                l10_hit = (p_logs[log_col] < line_val).mean() * 100.0 if not p_logs.empty else 50.0
+                l10_hit = (l10[log_col] < line_val).mean() * 100.0
 
+            # Cap unrealistic 99%+ tail artifacts for clean DFS calibration
+            sim_prob = min(92.5, sim_prob)
             proj_mean = sim["target_mean"]
             edge_val = proj_mean - line_val
 
@@ -148,7 +180,7 @@ def run_nfl_suite():
         "📈 Historical Backtest",
     ])
 
-    # ================= TAB 1: SLATE EDGES & TOP DFS PICKS (NBA-STYLE BOARD) =================
+    # ================= TAB 1: SLATE EDGES & TOP DFS PICKS =================
     with tab_edges:
         st.markdown(
             "<h1 style='font-family:Orbitron,sans-serif;color:#f8fafc;margin-bottom:8px;'>⚡ Slate Edges & Top DFS Picks</h1>",
@@ -159,7 +191,7 @@ def run_nfl_suite():
         with ctrl1:
             min_prob = st.slider("Min Sim Win Probability (%)", 50, 85, 58, 1, key="nfl_edge_min_prob")
         with ctrl2:
-            all_markets = ["PASS YDS", "RUSH YDS", "REC YDS", "REC", "RUSH+REC", "TD"]
+            all_markets = ["PASS YDS", "PASS TDS", "RUSH YDS", "REC YDS", "REC", "RUSH+REC", "FANTASY"]
             selected_markets = st.multiselect(
                 "Filter Markets",
                 options=all_markets,
@@ -191,7 +223,6 @@ def run_nfl_suite():
         else:
             filtered = pd.DataFrame()
 
-        # 4 KPI Cards matching NBA Slate Edges layout
         k1, k2, k3, k4 = st.columns(4)
         qual_count = len(filtered)
         k1.metric("Qualifying Edges", f"{qual_count}")
@@ -346,17 +377,16 @@ def run_nfl_suite():
                     "Receptions",
                     "Receiving Yards",
                     "Rush + Rec Yards",
-                    "Anytime TD (0.5)",
                     "Fantasy Points (PPR)",
                 ]
                 default_prop_idx = 0 if pos == "QB" else (2 if pos == "RB" else 4)
                 prop_stat = st.selectbox("Target Prop Market", prop_options, index=default_prop_idx, key="nfl_p_prop_stat")
                 auto_line = (
-                    round(pass_yds_in) - 0.5 if prop_stat == "Passing Yards"
-                    else round(rush_yds_in) - 0.5 if prop_stat == "Rushing Yards"
-                    else round(rec_in) - 0.5 if prop_stat == "Receptions"
-                    else round(rec_yds_in) - 0.5 if prop_stat == "Receiving Yards"
-                    else 0.5
+                    _dfs_round(pass_yds_in) if prop_stat == "Passing Yards"
+                    else _dfs_round(rush_yds_in) if prop_stat == "Rushing Yards"
+                    else _dfs_round(rec_in) if prop_stat == "Receptions"
+                    else _dfs_round(rec_yds_in) if prop_stat == "Receiving Yards"
+                    else 1.5
                 )
                 prop_line = st.number_input("Sportsbook Prop Line", 0.0, 450.0, float(max(0.5, auto_line)), 0.5, key="nfl_p_prop_line")
 
@@ -406,7 +436,7 @@ def run_nfl_suite():
         with b_col1:
             bt_stat = st.selectbox(
                 "Backtest Market",
-                ["Receiving Yards", "Rushing Yards", "Passing Yards", "Receptions", "Anytime TD (0.5)"],
+                ["Receiving Yards", "Rushing Yards", "Passing Yards", "Receptions"],
                 index=0,
                 key="nfl_bt_stat",
             )
@@ -471,3 +501,4 @@ def run_nfl_suite():
             st.dataframe(active_df.drop(columns=["Hit_Bool", "Profit_Units", "Brier"]), use_container_width=True, hide_index=True)
         else:
             st.warning("No qualifying backtest games found for that filter. Try selecting **ALL** players or lowering **Min Sim Win Probability (%)**.")
+    
