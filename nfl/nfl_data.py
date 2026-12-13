@@ -59,23 +59,17 @@ FALLBACK_PLAYERS = [
     {"player": "CeeDee Lamb", "team": "DAL", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 4.0, "rec": 7.2, "rec_yds": 87.0, "tds": 0.50},
     {"player": "C.J. Stroud", "team": "HOU", "pos": "QB", "pass_yds": 256.0, "pass_tds": 1.7, "rush_yds": 16.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.10},
     {"player": "Nico Collins", "team": "HOU", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 6.2, "rec_yds": 92.0, "tds": 0.60},
-    {"player": "Jayden Daniels", "team": "WAS", "pos": "QB", "pass_yds": 238.0, "pass_tds": 1.6, "rush_yds": 48.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.45},
-    {"player": "Terry McLaurin", "team": "WAS", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 5.4, "rec_yds": 78.0, "tds": 0.55},
-    {"player": "Brock Bowers", "team": "LV", "pos": "TE", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 1.0, "rec": 6.8, "rec_yds": 74.0, "tds": 0.40},
-    {"player": "Bijan Robinson", "team": "ATL", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 84.0, "rec": 3.8, "rec_yds": 31.0, "tds": 0.80},
-    {"player": "Kyren Williams", "team": "LAR", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 82.0, "rec": 2.1, "rec_yds": 16.0, "tds": 0.90},
-    {"player": "Puka Nacua", "team": "LAR", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 3.0, "rec": 7.4, "rec_yds": 91.0, "tds": 0.45},
-    {"player": "Baker Mayfield", "team": "TB", "pos": "QB", "pass_yds": 255.0, "pass_tds": 2.0, "rush_yds": 18.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.15},
-    {"player": "Mike Evans", "team": "TB", "pos": "WR", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 0.0, "rec": 5.1, "rec_yds": 76.0, "tds": 0.70},
-    {"player": "Jordan Love", "team": "GB", "pos": "QB", "pass_yds": 246.0, "pass_tds": 1.9, "rush_yds": 12.0, "rec": 0.0, "rec_yds": 0.0, "tds": 0.10},
-    {"player": "Josh Jacobs", "team": "GB", "pos": "RB", "pass_yds": 0.0, "pass_tds": 0.0, "rush_yds": 81.0, "rec": 2.3, "rec_yds": 19.0, "tds": 0.85},
 ]
 
 FALLBACK_SLATE = [
-    ("BUF", "DET"), ("KC", "CLE"), ("BAL", "NYG"), ("PHI", "PIT"),
-    ("CIN", "TEN"), ("HOU", "MIA"), ("MIN", "CHI"), ("DAL", "CAR"),
-    ("WAS", "NO"), ("LAR", "SF"), ("GB", "SEA"), ("TB", "LAC"),
-    ("ATL", "LV"), ("DEN", "IND"), ("ARI", "NE"), ("NYJ", "JAX"),
+    {"away": "BUF", "home": "DET", "spread_home": -2.5, "total": 54.5, "roof": "dome", "wind": 0.0, "temp": 70.0},
+    {"away": "KC",  "home": "CLE", "spread_home": 4.5,  "total": 43.5, "roof": "outdoors", "wind": 14.0, "temp": 34.0},
+    {"away": "BAL", "home": "NYG", "spread_home": 14.5, "total": 42.5, "roof": "outdoors", "wind": 11.0, "temp": 38.0},
+    {"away": "PHI", "home": "PIT", "spread_home": 5.5,  "total": 44.0, "roof": "outdoors", "wind": 9.0,  "temp": 36.0},
+    {"away": "CIN", "home": "TEN", "spread_home": 5.0,  "total": 46.5, "roof": "outdoors", "wind": 7.0,  "temp": 48.0},
+    {"away": "HOU", "home": "MIA", "spread_home": 2.5,  "total": 47.0, "roof": "outdoors", "wind": 10.0, "temp": 76.0},
+    {"away": "MIN", "home": "CHI", "spread_home": 6.5,  "total": 43.0, "roof": "outdoors", "wind": 16.0, "temp": 26.0},
+    {"away": "DAL", "home": "CAR", "spread_home": 3.0,  "total": 44.5, "roof": "outdoors", "wind": 6.0,  "temp": 52.0},
 ]
 
 
@@ -109,26 +103,57 @@ def load_nfl_team_metrics(season: int = 2026) -> pd.DataFrame:
     return df.sort_values("team").reset_index(drop=True)
 
 
-@st.cache_data(ttl=3600)
-def load_nfl_slate_matchups(season: int = 2026) -> list[tuple[str, str]]:
-    """Returns list of (away_team, home_team) for the current upcoming NFL slate."""
+@st.cache_data(ttl=1800)
+def load_nfl_slate_context(season: int = 2026) -> pd.DataFrame:
+    """
+    Loads current week matchups with spread_line, total_line, roof, wind, and temp
+    for weather and blowout game-script modeling.
+    """
     try:
         import nflreadpy as nfl
         sched = nfl.load_schedules([season]).to_pandas()
         if not sched.empty and "away_team" in sched.columns and "home_team" in sched.columns:
-            # Find the earliest week with unplayed games, or the latest week
             if "result" in sched.columns:
                 upcoming = sched[sched["result"].isna()]
                 target_week = int(upcoming["week"].min()) if not upcoming.empty else int(sched["week"].max())
             else:
                 target_week = int(sched["week"].max())
-            wk_games = sched[sched["week"] == target_week]
-            pairs = list(zip(wk_games["away_team"].tolist(), wk_games["home_team"].tolist()))
-            if pairs:
-                return pairs
+            wk = sched[sched["week"] == target_week].copy()
+            if not wk.empty:
+                return pd.DataFrame({
+                    "away": wk["away_team"],
+                    "home": wk["home_team"],
+                    "spread_home": wk.get("spread_line", pd.Series(0.0, index=wk.index)).fillna(0.0),
+                    "total": wk.get("total_line", pd.Series(45.5, index=wk.index)).fillna(45.5),
+                    "roof": wk.get("roof", pd.Series("outdoors", index=wk.index)).fillna("outdoors"),
+                    "wind": wk.get("wind", pd.Series(6.0, index=wk.index)).fillna(6.0),
+                    "temp": wk.get("temp", pd.Series(55.0, index=wk.index)).fillna(55.0),
+                }).reset_index(drop=True)
     except Exception:
         pass
-    return FALLBACK_SLATE
+    return pd.DataFrame(FALLBACK_SLATE)
+
+
+@st.cache_data(ttl=1800)
+def load_nfl_injury_report(season: int = 2026) -> pd.DataFrame:
+    """Loads latest weekly NFL injury report via nflreadpy."""
+    try:
+        import nflreadpy as nfl
+        inj = nfl.load_injuries([season]).to_pandas()
+        if not inj.empty:
+            latest_wk = int(inj["week"].max())
+            wk_inj = inj[inj["week"] == latest_wk].copy()
+            name_col = "full_name" if "full_name" in wk_inj.columns else "player_name"
+            status_col = "report_status" if "report_status" in wk_inj.columns else "game_status"
+            return pd.DataFrame({
+                "player": wk_inj[name_col],
+                "team": wk_inj["team"],
+                "pos": wk_inj["position"],
+                "status": wk_inj[status_col].fillna("Active"),
+            }).drop_duplicates(subset=["player", "team"]).reset_index(drop=True)
+    except Exception:
+        pass
+    return pd.DataFrame(columns=["player", "team", "pos", "status"])
 
 
 @st.cache_data(ttl=3600)
