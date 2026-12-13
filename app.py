@@ -1169,10 +1169,6 @@ if st.sidebar.button("🔄 Refresh Live Injuries & Schedule", use_container_widt
     get_live_injuries_and_news.clear()
     get_upcoming_slate.clear()
     st.rerun()
-if st.sidebar.button("🔄 Refresh Live Injuries & Schedule", use_container_width=True):
-    get_live_injuries_and_news.clear()
-    get_upcoming_slate.clear()
-    st.rerun()
 
 reg_df, hist_df, ts_df, dvp_df = load_nba_data()
 slate = get_upcoming_slate()
