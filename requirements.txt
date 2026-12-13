@@ -5,3 +5,5 @@ pandas
 plotly
 scipy
 pyarrow
+nflreadpy
+polars
