@@ -2075,12 +2075,34 @@ elif st.session_state.active_page == "backtest":
                 if not hist_df.empty and "GAME_DT" in hist_df.columns:
                     hist_lookup = hist_df.copy()
                     hist_lookup["_dt_str"] = pd.to_datetime(hist_lookup["GAME_DT"]).dt.strftime("%Y-%m-%d")
+                  with b_col1:
+            if st.button("⚡ Auto-Grade Completed Games", key="auto_grade_cal_btn", use_container_width=True):
+                graded_count = 0
+                if not hist_df.empty and "GAME_DT" in hist_df.columns:
+                    hist_lookup = hist_df.copy()
+                    hist_lookup["_dt"] = pd.to_datetime(hist_lookup["GAME_DT"]).dt.normalize()
+                    hist_lookup["_p_norm"] = (
+                        hist_lookup["athlete_display_name"]
+                        .astype(str)
+                        .str.lower()
+                        .str.replace(r"[.\'\-]", "", regex=True)
+                        .str.strip()
+                    )
                     for r_idx, row in cal_df.iterrows():
                         if str(row.get("result", "")).strip() in ("1", "0", "PUSH"):
                             continue
+                        snap_dt = pd.to_datetime(str(row["date"])).normalize()
+                        p_norm = (
+                            str(row["player"])
+                            .lower()
+                            .replace(".", "")
+                            .replace("'", "")
+                            .replace("-", "")
+                            .strip()
+                        )
                         p_match = hist_lookup[
-                            (hist_lookup["athlete_display_name"] == row["player"]) &
-                            (hist_lookup["_dt_str"] == str(row["date"]))
+                            (hist_lookup["_p_norm"] == p_norm) &
+                            ((hist_lookup["_dt"] - snap_dt).abs().dt.days <= 1)
                         ]
                         s_col = stat_col_map_live.get(str(row["stat"]), str(row["stat"]))
                         if not p_match.empty and s_col in p_match.columns:
@@ -2097,6 +2119,7 @@ elif st.session_state.active_page == "backtest":
                 cal_df.to_csv(LOG_FILE, index=False)
                 if graded_count > 0:
                     st.success(f"Auto-graded {graded_count} completed game(s) from box scores!")
+                    st.rerun()
                 else:
                     st.info("No new completed box scores matched pending snapshots yet.")
 
