@@ -2099,7 +2099,6 @@ elif st.session_state.active_page == "backtest":
                             .replace("-", "")
                             .strip()
                         )
-                        )
                         p_match = hist_lookup[
                             (hist_lookup["_p_norm"] == p_norm) &
                             ((hist_lookup["_dt"] - snap_dt).dt.days.isin([0, 1]))
