@@ -2117,7 +2117,7 @@ elif st.session_state.active_page == "backtest":
                 else:
                     st.info("No new completed box scores matched pending snapshots yet.")
 
-        # Compute Live Calibration Metrics on Graded Plays
+       # 1. Compute Cumulative Season Metrics across ALL dates in cal_df
         graded = cal_df[cal_df["result"].astype(str).isin(["1", "0"])].copy()
         if not graded.empty:
             graded["hit_num"] = graded["result"].astype(float)
@@ -2130,12 +2130,12 @@ elif st.session_state.active_page == "backtest":
             cal_gap = live_acc - avg_pred
 
             cm1, cm2, cm3, cm4 = st.columns(4)
-            cm1.metric("Live Graded Record", f"{int(graded['hit_num'].sum())}-{len(graded) - int(graded['hit_num'].sum())}", f"{len(graded)} Graded Plays")
-            cm2.metric("Actual Live Hit Rate", f"{live_acc:.1f}%", f"{cal_gap:+.1f}% vs Predicted")
+            cm1.metric("Cumulative Graded Record", f"{int(graded['hit_num'].sum())}-{len(graded) - int(graded['hit_num'].sum())}", f"{len(graded)} Total Graded Plays")
+            cm2.metric("Cumulative Hit Rate", f"{live_acc:.1f}%", f"{cal_gap:+.1f}% vs Predicted")
             cm3.metric("Avg Predicted Sim Prob", f"{avg_pred:.1f}%")
-            cm4.metric("Live Brier Score", f"{live_brier:.3f}", "Well-Calibrated (<0.22)" if live_brier < 0.22 else "Monitor Calibration")
+            cm4.metric("Cumulative Brier Score", f"{live_brier:.3f}", "Well-Calibrated (<0.22)" if live_brier < 0.22 else "Monitor Calibration")
 
-            # Probability Bucket Calibration Table
+            # Probability Bucket Calibration Table (All-Time Cumulative)
             graded["Confidence Tier"] = pd.cut(
                 graded["win_prob"].astype(float),
                 bins=[0, 60, 65, 72, 100],
@@ -2149,7 +2149,30 @@ elif st.session_state.active_page == "backtest":
             ).reset_index()
             bucket_df["Hits"] = bucket_df["Hits"].astype(int)
             render_hud_table(bucket_df)
-        display_cal = cal_df.copy()
+
+        # 2. Daily Slate Filter so the Hit/Miss Table restarts fresh each day
+        avail_dates = sorted(cal_df["date"].astype(str).unique().tolist(), reverse=True)
+        date_options = avail_dates + ["ALL DATES (Cumulative)"]
+        selected_slate_date = st.selectbox(
+            "📅 View Snapshot Slate Date (Top Metrics Stay Cumulative)",
+            options=date_options,
+            index=0,  # Defaults to the newest daily snapshot
+            key="cal_slate_date_filter",
+        )
+
+        if selected_slate_date == "ALL DATES (Cumulative)":
+            table_cal = cal_df.copy()
+        else:
+            table_cal = cal_df[cal_df["date"].astype(str) == selected_slate_date].copy()
+            day_graded = table_cal[table_cal["result"].astype(str).isin(["1", "0"])]
+            if not day_graded.empty:
+                d_wins = int(day_graded["result"].astype(float).sum())
+                d_losses = len(day_graded) - d_wins
+                st.caption(f"Showing **{selected_slate_date}** slate ({d_wins}-{d_losses} graded, {len(table_cal) - len(day_graded)} pending) • Cumulative record preserved above.")
+            else:
+                st.caption(f"Showing **{selected_slate_date}** slate ({len(table_cal)} pending plays) • Cumulative record preserved above.")
+
+        display_cal = table_cal.copy()
         display_cal["win_prob"] = display_cal["win_prob"].apply(lambda x: f"{float(x):.1f}%")
         display_cal["result"] = (
             display_cal["result"]
@@ -2163,7 +2186,6 @@ elif st.session_state.active_page == "backtest":
         display_cal.columns = ["DATE", "MATCHUP", "PLAYER", "MARKET", "PICK", "LINE", "WIN PROB", "STATUS"]
 
         render_hud_table(display_cal)
-
         with st.expander("✏️ Manual Grade / Edit Rows"):
             edited_cal = st.data_editor(
                 cal_df,
