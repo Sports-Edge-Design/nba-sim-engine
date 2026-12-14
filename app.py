@@ -2082,10 +2082,15 @@ elif st.session_state.active_page == "backtest":
                         .str.replace(r"[.\'\-]", "", regex=True)
                         .str.strip()
                     )
-                    for r_idx, row in cal_df.iterrows():
+                   for r_idx, row in cal_df.iterrows():
                         if str(row.get("result", "")).strip() in ("1", "0", "PUSH"):
                             continue
+                        now_ct = datetime.datetime.now(ZoneInfo("America/Chicago"))
                         snap_dt = pd.to_datetime(str(row["date"])).normalize()
+                        if snap_dt.date() > now_ct.date():
+                            continue
+                        if snap_dt.date() == now_ct.date() and now_ct.hour < 21:
+                            continue
                         p_norm = (
                             str(row["player"])
                             .lower()
@@ -2093,6 +2098,7 @@ elif st.session_state.active_page == "backtest":
                             .replace("'", "")
                             .replace("-", "")
                             .strip()
+                        )
                         )
                         p_match = hist_lookup[
                             (hist_lookup["_p_norm"] == p_norm) &
@@ -2153,13 +2159,19 @@ elif st.session_state.active_page == "backtest":
         # 2. Daily Slate Filter so the Hit/Miss Table restarts fresh each day
         avail_dates = sorted(cal_df["date"].astype(str).unique().tolist(), reverse=True)
         date_options = avail_dates + ["ALL DATES (Cumulative)"]
-        selected_slate_date = st.selectbox(
+       selected_slate_date = st.selectbox(
             "📅 View Snapshot Slate Date (Top Metrics Stay Cumulative)",
             options=date_options,
             index=0,  # Defaults to the newest daily snapshot
             key="cal_slate_date_filter",
         )
-
+        if selected_slate_date != "ALL DATES (Cumulative)":
+            if st.button(f"🔄 Reset {selected_slate_date} to Pending", key="reset_slate_pending_btn"):
+                today_mask = cal_df["date"].astype(str) == selected_slate_date
+                cal_df.loc[today_mask, "result"] = ""
+                cal_df.to_csv(LOG_FILE, index=False)
+                st.success(f"Reset {selected_slate_date} rows back to PENDING!")
+                st.rerun()
         if selected_slate_date == "ALL DATES (Cumulative)":
             table_cal = cal_df.copy()
         else:
