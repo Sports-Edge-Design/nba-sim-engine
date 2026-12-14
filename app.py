@@ -2158,7 +2158,7 @@ elif st.session_state.active_page == "backtest":
         # 2. Daily Slate Filter so the Hit/Miss Table restarts fresh each day
         avail_dates = sorted(cal_df["date"].astype(str).unique().tolist(), reverse=True)
         date_options = avail_dates + ["ALL DATES (Cumulative)"]
-       selected_slate_date = st.selectbox(
+        selected_slate_date = st.selectbox(
             "📅 View Snapshot Slate Date (Top Metrics Stay Cumulative)",
             options=date_options,
             index=0,  # Defaults to the newest daily snapshot
