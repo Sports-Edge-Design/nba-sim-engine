@@ -2064,10 +2064,10 @@ elif st.session_state.active_page == "backtest":
     else:
         cal_df = pd.DataFrame(columns=LOG_COLS)
 
-    if cal_df.empty:
+if cal_df.empty:
         st.info("No live pre-game snapshots logged yet. Open Slate Edges and click **📌 Snapshot Top Edges Before Tip-Off** to start tracking live accuracy.")
     else:
-       cal_df["result"] = cal_df["result"].fillna("").astype("object")
+        cal_df["result"] = cal_df["result"].fillna("").astype("object")
         b_col1, b_col2 = st.columns([1.2, 2.8])
         with b_col1:
             if st.button("⚡ Auto-Grade Completed Games", key="auto_grade_cal_btn", use_container_width=True):
