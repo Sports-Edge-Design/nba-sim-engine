@@ -2082,7 +2082,7 @@ elif st.session_state.active_page == "backtest":
                         .str.replace(r"[.\'\-]", "", regex=True)
                         .str.strip()
                     )
-                   for r_idx, row in cal_df.iterrows():
+                    for r_idx, row in cal_df.iterrows():
                         if str(row.get("result", "")).strip() in ("1", "0", "PUSH"):
                             continue
                         now_ct = datetime.datetime.now(ZoneInfo("America/Chicago"))
