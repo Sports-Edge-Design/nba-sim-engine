@@ -2094,9 +2094,9 @@ elif st.session_state.active_page == "backtest":
                             .replace("-", "")
                             .strip()
                         )
-                        p_match = hist_lookup[
+                      p_match = hist_lookup[
                             (hist_lookup["_p_norm"] == p_norm) &
-                            ((hist_lookup["_dt"] - snap_dt).abs().dt.days <= 1)
+                            ((hist_lookup["_dt"] - snap_dt).dt.days.isin([0, 1]))
                         ]
                         s_col = stat_col_map_live.get(str(row["stat"]), str(row["stat"]))
                         if not p_match.empty and s_col in p_match.columns:
