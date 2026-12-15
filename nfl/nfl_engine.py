@@ -265,15 +265,25 @@ def run_nfl_suite():
 
     slate_week = int(df_slate["week"].iloc[0]) if (not df_slate.empty and "week" in df_slate.columns) else "Current"
     live_status = f"🟢 Auto-Synced Baseline Lines & Live ESPN Injuries ({len(live_lines)} player benchmarks)"
-    tab_edges, tab_game, tab_player, tab_backtest = st.tabs([
-        "⚡ Slate Edges & Top DFS Picks",
-        "🏈 Game Matchup Simulator",
-        "🎯 Single Player Prop Lab",
-        "📈 Historical Backtest",
-    ])
+ st.markdown("<div style='height: 18px;'></div>", unsafe_allow_html=True)
+
+    nfl_page = st.radio(]
+        "NFL View",
+        [
+            "⚡ Slate Edges & Top DFS Picks",
+            "🏈 Game Matchup Simulator",
+            "🎯 Single Player Prop Lab",
+            "📈 Historical Backtest",
+        ],
+        horizontal=True,
+        label_visibility="collapsed",
+        key="nfl_nav_page",
+    )
+    sims_per_prop = st.session_state.get("nfl_edge_nsims", 10000)
+    st.divider()
 
     # ================= TAB 1: SLATE EDGES & TOP DFS PICKS =================
-    with tab_edges:
+    if nfl_page == "⚡ Slate Edges & Top DFS Picks":
         st.markdown(
             f"<h1 style='font-family:Orbitron,sans-serif;color:#f8fafc;margin-bottom:4px;'>⚡ Week {slate_week} Slate Edges & Research Picks</h1>"
             f"<p style='color:#94a3b8;margin-top:0;'>{live_status} • For quantitative research purposes only</p>",
@@ -348,7 +358,7 @@ def run_nfl_suite():
             st.info("No props match the current probability and market filters. Lower **Min Sim Win Probability (%)** or select more markets.")
 
     # ================= TAB 2: GAME MATCHUP SIMULATOR =================
-    with tab_game:
+    elif nfl_page == "🏈 Game Matchup Simulator":
         col1, col2 = st.columns(2)
         with col1:
             away_team = st.selectbox("Away Team", team_list, index=team_list.index("BUF"), key="nfl_away_team")
@@ -426,7 +436,7 @@ def run_nfl_suite():
             st.plotly_chart(fig_total, use_container_width=True, key="nfl_total_chart")
 
     # ================= TAB 3: SINGLE PLAYER PROP LAB =================
-    with tab_player:
+    elif nfl_page == "🎯 Single Player Prop Lab":
         p_col1, p_col2, p_col3 = st.columns([2, 1, 1])
         player_options = ["Custom Player"] + (df_players["player"].tolist() if not df_players.empty else [])
         with p_col1:
@@ -539,7 +549,7 @@ def run_nfl_suite():
         st.plotly_chart(fig_prop, use_container_width=True, key="nfl_player_prop_chart")
 
     # ================= TAB 4: HISTORICAL BACKTEST =================
-    with tab_backtest:
+    elif nfl_page == "📈 Historical Backtest":
         st.subheader("📈 Walk-Forward Historical Backtest Engine")
         st.caption("Simulates every week out-of-sample using ONLY prior weeks' stats + Pass/Run Def EPA splits + sample-size shrinkage.")
 
