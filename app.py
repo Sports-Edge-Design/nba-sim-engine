@@ -2118,7 +2118,7 @@ elif st.session_state.active_page == "backtest":
                                 cal_df.at[r_idx, "result"] = "1"
                             else:
                                 cal_df.at[r_idx, "result"] = "0"
-                            graded_count += 1
+                        graded_count += 1
                 cal_df.to_csv(LOG_FILE, index=False)
                 if graded_count > 0:
                     st.success(f"Auto-graded {graded_count} completed game(s) from box scores!")
