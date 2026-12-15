@@ -2378,7 +2378,7 @@ elif st.session_state.active_page == "edges":
                         v36 = max(m36 * 1.20, float(r36.var()))
                         disp = float(np.clip((m36 ** 2) / (v36 - m36), 1.2, 60.0))
 
-                       u_e = np.clip(0.35 * u_game_e + 0.65 * rng_e.uniform(0.0001, 0.9999, size=edge_sims), 0.0001, 0.9999)
+                        u_e = np.clip(0.35 * u_game_e + 0.65 * rng_e.uniform(0.0001, 0.9999, size=edge_sims), 0.0001, 0.9999)
                         sim_tot_e += c_w * nbinom.ppf(
                             u_e, disp, disp / (disp + np.maximum(0.02, sim_mins_e * final_r))
                         )
