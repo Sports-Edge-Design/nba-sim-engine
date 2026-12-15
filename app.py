@@ -244,6 +244,8 @@ def load_nba_data():
     df_27 = pd.read_parquet("https://" + host + base_path + "player_box_2027.parquet")
     
     hist = pd.concat([df_26, df_27], ignore_index=True)
+    if "athlete_id" in hist.columns and "game_id" in hist.columns:
+        hist = hist.drop_duplicates(subset=["game_id", "athlete_id"])
     hist = hist[(hist["season_type"] == 2) & (pd.to_numeric(hist["minutes"], errors="coerce") > 5)].copy()
     
     raw_map = [
@@ -262,6 +264,11 @@ def load_nba_data():
     ]
     for col, src in raw_map:
         hist[col] = pd.to_numeric(hist[src], errors="coerce").fillna(0)
+
+    # Guard against corrupted ESPN box-score rows (e.g., cumulative or shifted stats)
+    stat_caps = {"PTS": 85, "REB": 35, "AST": 30, "FG3M": 18, "TOV": 15, "BLK": 15, "STL": 15, "FGA": 50, "FG3A": 30, "FTA": 35, "OREB": 20}
+    for col, cap_val in stat_caps.items():
+        hist[col] = np.clip(hist[col], 0, cap_val)
         
     hist["PRA"] = hist["PTS"] + hist["REB"] + hist["AST"]
     hist["RA"] = hist["REB"] + hist["AST"]
@@ -2383,13 +2390,13 @@ elif st.session_state.active_page == "edges":
                             u_e, disp, disp / (disp + np.maximum(0.02, sim_mins_e * final_r))
                         )
 
-                raw_p_over = float(np.mean(sim_tot_e > float(line_val)) * 100.0)
-                raw_p_under = float(np.mean(sim_tot_e < float(line_val)) * 100.0)
-                p_over = 50.0 + 0.42 * (raw_p_over - 50.0)
-                p_under = 50.0 + 0.42 * (raw_p_under - 50.0)
-                best_prob = max(p_over, p_under)
+                    raw_p_over = float(np.mean(sim_tot_e > float(line_val)) * 100.0)
+                    raw_p_under = float(np.mean(sim_tot_e < float(line_val)) * 100.0)
+                    p_over = 50.0 + 0.42 * (raw_p_over - 50.0)
+                    p_under = 50.0 + 0.42 * (raw_p_under - 50.0)
+                    best_prob = max(p_over, p_under)
 
-                if best_prob >= min_edge_prob:
+                    if best_prob >= min_edge_prob:
                         direction = "OVER" if p_over >= p_under else "UNDER"
                         proj_mean = float(np.mean(sim_tot_e))
                         l10_hit = float(
