@@ -2259,16 +2259,18 @@ elif st.session_state.active_page == "edges":
     props_res = get_live_dfs_prop_lines()
     props_map = props_res[0] if isinstance(props_res, tuple) else props_res
 
-    ec1, ec2, ec3 = st.columns(3)
+    ec1, ec2, ec3, ec4 = st.columns(4)
     with ec1:
         min_edge_prob = st.slider("Min Sim Win Probability (%)", 53.0, 75.0, 58.0, 0.5)
     with ec2:
+        min_edge_mins = st.slider("Min Projected Minutes", 14.0, 32.0, 22.0, 1.0)
+    with ec3:
         stat_filter_edges = st.multiselect(
             "Filter Markets",
             ["PTS", "REB", "AST", "PRA", "RA", "3PM", "TOV", "BLK", "STL", "FGA", "3PA", "FPTS"],
             default=["PTS", "REB", "AST", "PRA", "RA", "3PM"],
         )
-    with ec3:
+    with ec4:
         edge_sims = st.selectbox("Simulations per Prop", [5000, 10000, 20000], index=1, key="edges_sims")
 
     stat_to_col_edges = {
@@ -2301,94 +2303,36 @@ elif st.session_state.active_page == "edges":
 
         slate_players = reg_df[reg_df["team_abbreviation"].isin(active_teams)]["athlete_display_name"].unique()
 
-        with st.spinner(f"Scanning live DFS lines across {len(slate_players)} active slate players..."):
+        with st.spinner(f"Running full Monte Carlo engine across {len(slate_players)} active slate players..."):
             for idx_p, p_name in enumerate(slate_players):
                 p_norm = _norm_player_key(p_name)
                 if p_norm in out_players_set or p_norm not in props_map:
                     continue
 
                 p_props = props_map[p_norm]
-                p_27 = reg_df[reg_df["athlete_display_name"] == p_name].sort_values("GAME_DT")
-                if len(p_27) < 5:
+                sim_res = run_player_mc_core(
+                    player_name=p_name,
+                    reg_df=reg_df,
+                    hist_df=hist_df,
+                    ts_df=ts_df,
+                    dvp_df=dvp_df,
+                    slate=slate_edges,
+                    injuries_map=injuries_dict,
+                    n_sims=edge_sims,
+                    seed=7000 + idx_p,
+                )
+                if not sim_res or sim_res["proj_min"] < min_edge_mins:
                     continue
 
-                p_tm = str(p_27["team_abbreviation"].iloc[-1])
-                if p_tm not in slate_edges:
-                    continue
-
-                game_info = slate_edges[p_tm]
-                opp_tm = norm_team_edges.get(game_info["opp"], game_info["opp"])
-                if p_tm not in set(ts_df["team_abbreviation"]) or opp_tm not in set(ts_df["team_abbreviation"]):
-                    continue
-
-                p_all = hist_df[hist_df["athlete_display_name"] == p_name].sort_values("GAME_DT")
-                p_arch_e = str(p_27["ARCHETYPE"].iloc[-1])
-                p_row_e = ts_df[ts_df["team_abbreviation"] == p_tm].iloc[0]
-                o_row_e = ts_df[ts_df["team_abbreviation"] == opp_tm].iloc[0]
-
-                o_row_e = ts_df[ts_df["team_abbreviation"] == opp_tm].iloc[0]
-
-                clean_mins_e = p_27["MIN_NUM"][p_27["MIN_NUM"] >= 12.0]
-                if len(clean_mins_e) < 3:
-                    clean_mins_e = p_27["MIN_NUM"]
-                proj_min_e = float(clean_mins_e.ewm(span=10, adjust=False).mean().iloc[-1])
-                if proj_min_e < 14.0:
-                    continue
-                min_sd_e = float(np.clip(clean_mins_e.tail(20).std() if len(clean_mins_e) >= 5 else 3.2, 2.5, 5.5))
-                pace_m_e = float(np.clip((0.5 * (float(p_row_e["PACE"]) + float(o_row_e["PACE"]))) / lg_pace_edges, 0.93, 1.07))
-                days_gap_e = int((game_info["game_date"].normalize() - p_27["GAME_DT"].iloc[-1].normalize()).days)
-                days_rest_e = max(0, days_gap_e - 1)
-                rest_m_e = 0.975 if days_rest_e == 0 else (1.000 if days_rest_e == 1 else (1.012 if days_rest_e == 2 else 0.990))
-
-                dvp_sub_e = dvp_df[(dvp_df["OPP_TEAM"] == opp_tm) & (dvp_df["ARCHETYPE"] == p_arch_e)]
-                eb_w_e = len(p_27) / (len(p_27) + 12.0)
-
-                rng_e = np.random.default_rng(7000 + idx_p)
-                sim_mins_e = np.clip(rng_e.normal(proj_min_e, min_sd_e, size=edge_sims), 4.0, 53.0)
+                p_27 = sim_res["player_df"]
+                sims_by_code = sim_res["sims_by_code"]
 
                 for mkt, line_val in p_props.items():
-                    if mkt not in stat_filter_edges or mkt not in stat_to_col_edges:
+                    if mkt not in stat_filter_edges or mkt not in sims_by_code or mkt not in stat_to_col_edges:
                         continue
+
+                    sim_tot_e = sims_by_code[mkt]
                     t_col = stat_to_col_edges[mkt]
-
-                    if t_col == "PRA":
-                        comps = [("PTS", 1.0), ("REB", 1.0), ("AST", 1.0)]
-                    elif t_col == "RA":
-                        comps = [("REB", 1.0), ("AST", 1.0)]
-                    elif t_col == "FPTS":
-                        comps = [("PTS", 1.0), ("REB", 1.2), ("AST", 1.5), ("BLK", 3.0), ("STL", 3.0), ("TOV", -1.0)]
-                    else:
-                        comps = [(t_col, 1.0)]
-
-                    sim_tot_e = np.zeros(edge_sims)
-                    u_game_e = rng_e.uniform(0.0001, 0.9999, size=edge_sims)
-                    for c_stat, c_w in comps:
-                        pm_curr = p_27[c_stat] / p_27["MIN_NUM"]
-                        pm_hist = (p_all[c_stat] / p_all["MIN_NUM"]) if not p_all.empty else pm_curr
-                        if len(pm_hist) >= 10:
-                            cap90 = float(np.percentile(pm_hist, 90))
-                            pm_curr = np.minimum(pm_curr, max(cap90, float(pm_hist.mean()) * 1.25))
-
-                        ewma_r = float(pd.Series(pm_curr).ewm(span=10, adjust=False).mean().iloc[-1])
-                        prior_r = float(pm_hist.mean())
-                        blend_r = eb_w_e * ewma_r + (1.0 - eb_w_e) * prior_r
-
-                        c_dvp = (
-                            float(dvp_sub_e[f"{c_stat}_DVP_MULT"].iloc[0])
-                            if (not dvp_sub_e.empty and f"{c_stat}_DVP_MULT" in dvp_sub_e.columns)
-                            else 1.0
-                        )
-                        final_r = blend_r * c_dvp * pace_m_e * rest_m_e
-
-                        r36 = pm_hist * 36.0 if len(pm_hist) >= 12 else pm_curr * 36.0
-                        m36 = max(0.25, float(r36.mean()))
-                        v36 = max(m36 * 1.20, float(r36.var()))
-                        disp = float(np.clip((m36 ** 2) / (v36 - m36), 1.2, 60.0))
-
-                        u_e = np.clip(0.35 * u_game_e + 0.65 * rng_e.uniform(0.0001, 0.9999, size=edge_sims), 0.0001, 0.9999)
-                        sim_tot_e += c_w * nbinom.ppf(
-                            u_e, disp, disp / (disp + np.maximum(0.02, sim_mins_e * final_r))
-                        )
 
                     raw_p_over = float(np.mean(sim_tot_e > float(line_val)) * 100.0)
                     raw_p_under = float(np.mean(sim_tot_e < float(line_val)) * 100.0)
@@ -2404,7 +2348,8 @@ elif st.session_state.active_page == "edges":
                         )
                         edge_candidates.append({
                             "Player": p_name,
-                            "Matchup": game_info["matchup"],
+                            "Matchup": sim_res["matchup"],
+                            "Proj Min": sim_res["proj_min"],
                             "Stat": mkt,
                             "Direction": direction,
                             "Line": float(line_val),
