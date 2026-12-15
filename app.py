@@ -985,7 +985,7 @@ def run_player_mc_core(
         6.0, 53.0
     )
     # Re-center simulated minutes to proj_min so blowout & foul-trouble tails add realistic variance without lowering the mean
-   t_mins = t_mins_raw
+    t_mins = t_mins_raw
 
     # Pace-adjusted variance factor (bounded 0.92-1.08; preserves exact mean while sharpening tail probabilities)
     pace_vol_scale = float(np.clip(lg_avg_pace / max(expected_game_pace, 90.0), 0.92, 1.08))
