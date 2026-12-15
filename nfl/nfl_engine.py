@@ -8,7 +8,8 @@ from nfl.nfl_data import (
     load_nfl_weekly_logs,
     load_nfl_slate_context,
     load_nfl_injury_report,
-    load_live_market_lines,
+    load_auto_baseline_lines,
+    load_espn_nfl_live_injuries,
 )
 from nfl.nfl_math import run_nfl_monte_carlo, run_nfl_player_monte_carlo, run_player_backtest
 
@@ -207,14 +208,15 @@ def build_nfl_slate_edges(
             under_p = sim["under_prob"]
             if over_p >= under_p:
                 direction = "OVER"
-                sim_prob = over_p * 100.0
+                raw_prob = over_p
                 l10_hit = (l10[log_col] > line_val).mean() * 100.0
             else:
                 direction = "UNDER"
-                sim_prob = under_p * 100.0
+                raw_prob = under_p
                 l10_hit = (l10[log_col] < line_val).mean() * 100.0
 
-            sim_prob = min(92.5, sim_prob)
+            cal_prob = 0.50 + 0.42 * (raw_prob - 0.50)
+            sim_prob = float(np.clip(cal_prob * 100.0, 50.0, 68.0))
             proj_mean = sim["target_mean"]
             edge_val = proj_mean - line_val
             context_str = " | ".join(tags) if tags else "Normal"
@@ -241,17 +243,11 @@ def build_nfl_slate_edges(
 def run_nfl_suite():
     with st.sidebar:
         st.header("⚙️ NFL Engine Controls")
-        if st.button("🔄 Refresh Live Rosters & Odds", use_container_width=True, key="nfl_force_refresh"):
+        if st.button("🔄 Refresh Live Rosters & Injuries", use_container_width=True, key="nfl_force_refresh"):
             st.cache_data.clear()
             st.rerun()
 
         season = st.selectbox("Data Season", [2026, 2025, 2024], index=0, key="nfl_season")
-        odds_api_key = st.text_input(
-            "The Odds API Key (Research)",
-            type="password",
-            help="Optional: Paste a free API key from the-odds-api.com to replace estimated lines with live real-time lines.",
-            key="nfl_odds_api_key",
-        )
         hfa = st.slider("Home Field Advantage (pts)", 0.0, 4.0, 1.8, 0.1, key="nfl_hfa")
         seed = st.number_input("Random Seed", min_value=1, max_value=99999, value=42, step=1, key="nfl_seed")
 
@@ -259,13 +255,16 @@ def run_nfl_suite():
     df_players = load_nfl_player_metrics(season=season)
     df_logs = load_nfl_weekly_logs(season=season)
     df_slate = load_nfl_slate_context(season=season)
-    df_inj = load_nfl_injury_report(season=season)
-    live_lines = load_live_market_lines(api_key=odds_api_key)
+
+    df_inj = load_espn_nfl_live_injuries()
+    if df_inj.empty:
+        df_inj = load_nfl_injury_report(season=season)
+
+    live_lines = load_auto_baseline_lines(season=season)
     team_list = df_teams["team"].tolist()
 
     slate_week = int(df_slate["week"].iloc[0]) if (not df_slate.empty and "week" in df_slate.columns) else "Current"
-    live_status = f"🟢 Live API Lines Connected ({len(live_lines)} props)" if live_lines else "🟡 Using Model Baseline Lines (Add Odds API key in sidebar for live lines)"
-
+    live_status = f"🟢 Auto-Synced Baseline Lines & Live ESPN Injuries ({len(live_lines)} player benchmarks)"
     tab_edges, tab_game, tab_player, tab_backtest = st.tabs([
         "⚡ Slate Edges & Top DFS Picks",
         "🏈 Game Matchup Simulator",
