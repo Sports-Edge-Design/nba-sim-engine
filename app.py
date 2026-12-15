@@ -928,7 +928,10 @@ def run_player_mc_core(
         stat_on_off[s] = float(np.clip(stat_on_off[s], 0.90, 1.14))
 
     combined_min_delta = float(np.clip(combined_min_delta, -3.0, 6.5))
-    ewma_min = float(player_df["MIN_NUM"].ewm(span=12, adjust=False).mean().iloc[-1])
+    clean_min_series = player_df["MIN_NUM"][player_df["MIN_NUM"] >= 12.0].clip(upper=41.0)
+    if len(clean_min_series) < 3:
+        clean_min_series = player_df["MIN_NUM"].clip(upper=41.0)
+    ewma_min = float(clean_min_series.ewm(span=12, adjust=False).mean().iloc[-1])
     proj_min = max(8.0, round((ewma_min + combined_min_delta + restriction_min_adj) * 2) / 2)
     l10_usg = float(player_df["USG_PCT"].tail(10).mean())
     proj_usg = float(np.clip(l10_usg + combined_usg_delta, 8.0, 45.0))
@@ -982,7 +985,7 @@ def run_player_mc_core(
         6.0, 53.0
     )
     # Re-center simulated minutes to proj_min so blowout & foul-trouble tails add realistic variance without lowering the mean
-    t_mins = np.clip(t_mins_raw + (proj_min - float(t_mins_raw.mean())), 6.0, 53.0)
+   t_mins = t_mins_raw
 
     # Pace-adjusted variance factor (bounded 0.92-1.08; preserves exact mean while sharpening tail probabilities)
     pace_vol_scale = float(np.clip(lg_avg_pace / max(expected_game_pace, 90.0), 0.92, 1.08))
