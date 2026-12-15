@@ -2124,7 +2124,8 @@ elif st.session_state.active_page == "backtest":
                         st.success(f"Auto-graded {graded_count} completed game(s) from box scores!")
                         st.rerun()
                     else:
-                        st.info("No new completed box scores matched pending snapshots yet.")
+                        latest_dt = hist_lookup["_dt"].max().strftime("%Y-%m-%d") if "hist_lookup" in locals() and not hist_lookup.empty else "None"
+                        st.info(f"No new completed box scores matched pending snapshots yet (latest box score date in feed: {latest_dt}).")
 
        # 1. Compute Cumulative Season Metrics across ALL dates in cal_df
         graded = cal_df[cal_df["result"].astype(str).isin(["1", "0"])].copy()
