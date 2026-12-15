@@ -1923,9 +1923,11 @@ elif st.session_state.active_page == "backtest":
                     opp_code = o_clean
                 o_row_bt = ts_df[ts_df["team_abbreviation"] == opp_code].iloc[0]
 
-                proj_min_bt = float(train["MIN_NUM"].ewm(span=10, adjust=False).mean().iloc[-1])
-                min_sd_bt = float(np.clip(train["MIN_NUM"].tail(20).std() if len(train) >= 5 else 3.2, 2.2, 5.5))
-
+                clean_mins_bt = train["MIN_NUM"][train["MIN_NUM"] >= 12.0]
+                if len(clean_mins_bt) < 3:
+                    clean_mins_bt = train["MIN_NUM"]
+                proj_min_bt = float(clean_mins_bt.ewm(span=10, adjust=False).mean().iloc[-1])
+                min_sd_bt = float(np.clip(clean_mins_bt.tail(20).std() if len(clean_mins_bt) >= 5 else 3.2, 2.5, 5.5))
                 pace_m_bt = float(np.clip((0.5 * (float(p_row_bt["PACE"]) + float(o_row_bt["PACE"]))) / lg_pace_bt, 0.93, 1.07))
                 days_gap_bt = int((test_dt.normalize() - train["GAME_DT"].iloc[-1].normalize()).days)
                 days_rest_bt = max(0, days_gap_bt - 1)
@@ -1952,7 +1954,8 @@ elif st.session_state.active_page == "backtest":
                 else:
                     comps = [(target_col, 1.0)]
 
-                sim_tot_bt = np.zeros(bt_sims)
+              sim_tot_bt = np.zeros(bt_sims)
+                u_game_bt = bt_rng.uniform(0.0001, 0.9999, size=bt_sims)
                 for c_stat, c_weight in comps:
                     pm_curr = train[c_stat] / train["MIN_NUM"]
                     pm_hist = (train_all[c_stat] / train_all["MIN_NUM"]) if not train_all.empty else pm_curr
@@ -1976,7 +1979,7 @@ elif st.session_state.active_page == "backtest":
                     v36_bt = max(m36_bt * 1.20, float(r36_bt.var()))
                     disp_bt = float(np.clip((m36_bt ** 2) / (v36_bt - m36_bt), 1.2, 60.0))
 
-                    u_bt = bt_rng.uniform(0.0001, 0.9999, size=bt_sims)
+                    u_bt = np.clip(0.35 * u_game_bt + 0.65 * bt_rng.uniform(0.0001, 0.9999, size=bt_sims), 0.0001, 0.9999)
                     sim_tot_bt += c_weight * nbinom.ppf(
                         u_bt, disp_bt, disp_bt / (disp_bt + np.maximum(0.02, sim_mins_bt * final_r))
                     )
@@ -1988,8 +1991,10 @@ elif st.session_state.active_page == "backtest":
                 )
                 actual_v = float(test[target_col])
                 proj_v = float(np.mean(sim_tot_bt))
-                p_over = float(np.mean(sim_tot_bt > line_val) * 100.0)
-                p_under = float(np.mean(sim_tot_bt < line_val) * 100.0)
+                raw_p_over = float(np.mean(sim_tot_bt > line_val) * 100.0)
+                raw_p_under = float(np.mean(sim_tot_bt < line_val) * 100.0)
+                p_over = 50.0 + 0.42 * (raw_p_over - 50.0)
+                p_under = 50.0 + 0.42 * (raw_p_under - 50.0)
                 is_push = actual_v == line_val
                 pred_over = p_over >= p_under
                 conf = max(p_over, p_under)
@@ -2314,10 +2319,13 @@ elif st.session_state.active_page == "edges":
                 p_row_e = ts_df[ts_df["team_abbreviation"] == p_tm].iloc[0]
                 o_row_e = ts_df[ts_df["team_abbreviation"] == opp_tm].iloc[0]
 
-                proj_min_e = float(p_27["MIN_NUM"].ewm(span=10, adjust=False).mean().iloc[-1])
-                if proj_min_e < 14.0:
-                    continue
-                min_sd_e = float(np.clip(p_27["MIN_NUM"].tail(20).std() if len(p_27) >= 5 else 3.2, 2.2, 5.5))
+               clean_mins_e = p_27["MIN_NUM"][p_27["MIN_NUM"] >= 12.0]
+               if len(clean_mins_e) < 3:
+                   clean_mins_e = p_27["MIN_NUM"]
+               proj_min_e = float(clean_mins_e.ewm(span=10, adjust=False).mean().iloc[-1])
+               if proj_min_e < 14.0:
+                   continue
+               min_sd_e = float(np.clip(clean_mins_e.tail(20).std() if len(clean_mins_e) >= 5 else 3.2, 2.5, 5.5))
 
                 pace_m_e = float(np.clip((0.5 * (float(p_row_e["PACE"]) + float(o_row_e["PACE"]))) / lg_pace_edges, 0.93, 1.07))
                 days_gap_e = int((game_info["game_date"].normalize() - p_27["GAME_DT"].iloc[-1].normalize()).days)
@@ -2345,6 +2353,7 @@ elif st.session_state.active_page == "edges":
                         comps = [(t_col, 1.0)]
 
                     sim_tot_e = np.zeros(edge_sims)
+                    u_game_e = rng_e.uniform(0.0001, 0.9999, size=edge_sims)
                     for c_stat, c_w in comps:
                         pm_curr = p_27[c_stat] / p_27["MIN_NUM"]
                         pm_hist = (p_all[c_stat] / p_all["MIN_NUM"]) if not p_all.empty else pm_curr
@@ -2368,16 +2377,18 @@ elif st.session_state.active_page == "edges":
                         v36 = max(m36 * 1.20, float(r36.var()))
                         disp = float(np.clip((m36 ** 2) / (v36 - m36), 1.2, 60.0))
 
-                        u_e = rng_e.uniform(0.0001, 0.9999, size=edge_sims)
+                       u_e = np.clip(0.35 * u_game_e + 0.65 * rng_e.uniform(0.0001, 0.9999, size=edge_sims), 0.0001, 0.9999)
                         sim_tot_e += c_w * nbinom.ppf(
                             u_e, disp, disp / (disp + np.maximum(0.02, sim_mins_e * final_r))
                         )
 
-                    p_over = float(np.mean(sim_tot_e > float(line_val)) * 100.0)
-                    p_under = float(np.mean(sim_tot_e < float(line_val)) * 100.0)
-                    best_prob = max(p_over, p_under)
+                raw_p_over = float(np.mean(sim_tot_e > float(line_val)) * 100.0)
+                raw_p_under = float(np.mean(sim_tot_e < float(line_val)) * 100.0)
+                p_over = 50.0 + 0.42 * (raw_p_over - 50.0)
+                p_under = 50.0 + 0.42 * (raw_p_under - 50.0)
+                best_prob = max(p_over, p_under)
 
-                    if best_prob >= min_edge_prob:
+                if best_prob >= min_edge_prob:
                         direction = "OVER" if p_over >= p_under else "UNDER"
                         proj_mean = float(np.mean(sim_tot_e))
                         l10_hit = float(
