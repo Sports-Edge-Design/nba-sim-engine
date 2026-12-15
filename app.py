@@ -2071,8 +2071,12 @@ elif st.session_state.active_page == "backtest":
         b_col1, b_col2 = st.columns([1.2, 2.8])
         with b_col1:
             if st.button("⚡ Auto-Grade Completed Games", key="auto_grade_cal_btn", use_container_width=True):
-                graded_count = 0
-                if not hist_df.empty and "GAME_DT" in hist_df.columns:
+                st.cache_data.clear()
+                st.session_state["run_auto_grade_now"] = True
+                st.rerun()
+        if st.session_state.pop("run_auto_grade_now", False):
+            graded_count = 0
+            if not hist_df.empty and "GAME_DT" in hist_df.columns:
                     hist_lookup = hist_df.copy()
                     hist_lookup["_dt"] = pd.to_datetime(hist_lookup["GAME_DT"]).dt.normalize()
                     hist_lookup["_p_norm"] = (
