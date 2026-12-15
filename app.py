@@ -925,14 +925,14 @@ def run_player_mc_core(
 
     # Hard cap stacked multi-injury rate multipliers to [-10%, +14%]
     for s in core_stats:
-        stat_on_off[s] = float(np.clip(stat_on_off[s], 0.90, 1.14))
+        stat_on_off[s] = float(np.clip(stat_on_off[s], 0.92, 1.08))
 
-    combined_min_delta = float(np.clip(combined_min_delta, -3.0, 6.5))
-    clean_min_series = player_df["MIN_NUM"][player_df["MIN_NUM"] >= 12.0].clip(upper=41.0)
+    combined_min_delta = float(np.clip(combined_min_delta, -3.0, 3.5))
+    clean_min_series = player_df["MIN_NUM"][player_df["MIN_NUM"] >= 6.0].clip(upper=40.0)
     if len(clean_min_series) < 3:
-        clean_min_series = player_df["MIN_NUM"].clip(upper=41.0)
+        clean_min_series = player_df["MIN_NUM"].clip(upper=40.0)
     ewma_min = float(clean_min_series.ewm(span=12, adjust=False).mean().iloc[-1])
-    proj_min = max(8.0, round((ewma_min + combined_min_delta + restriction_min_adj) * 2) / 2)
+    proj_min = float(np.clip(round((ewma_min + combined_min_delta + restriction_min_adj) * 2) / 2, 8.0, 37.5))
     l10_usg = float(player_df["USG_PCT"].tail(10).mean())
     proj_usg = float(np.clip(l10_usg + combined_usg_delta, 8.0, 45.0))
 
