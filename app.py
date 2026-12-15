@@ -1954,7 +1954,7 @@ elif st.session_state.active_page == "backtest":
                 else:
                     comps = [(target_col, 1.0)]
 
-              sim_tot_bt = np.zeros(bt_sims)
+                sim_tot_bt = np.zeros(bt_sims)
                 u_game_bt = bt_rng.uniform(0.0001, 0.9999, size=bt_sims)
                 for c_stat, c_weight in comps:
                     pm_curr = train[c_stat] / train["MIN_NUM"]
