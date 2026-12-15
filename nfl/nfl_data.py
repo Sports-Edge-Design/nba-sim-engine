@@ -226,68 +226,67 @@ def load_nfl_player_metrics(season: int = 2026) -> pd.DataFrame:
     ).reset_index(drop=True)
 
 
-@st.cache_data(ttl=600)
-def load_live_market_lines(api_key: str = "") -> dict[tuple[str, str], float]:
-    """
-    Fetches real-time NFL player prop lines from The Odds API (for research/analysis).
-    Returns {(player_name_lower, short_stat): consensus_line}.
-    """
-    key = api_key.strip() or os.environ.get("ODDS_API_KEY", "")
-    if not key:
-        try:
-            key = st.secrets.get("ODDS_API_KEY", "")
-        except Exception:
-            key = ""
-    if not key:
-        return {}
-
-    market_map = {
-        "player_pass_yds": "PASS YDS",
-        "player_pass_tds": "PASS TDS",
-        "player_rush_yds": "RUSH YDS",
-        "player_reception_yds": "REC YDS",
-        "player_receptions": "REC",
-        "player_rush_reception_yds": "RUSH+REC",
-    }
-    live_lines: dict[tuple[str, str], list[float]] = {}
-
+@st.cache_data(ttl=900)
+def load_espn_nfl_live_injuries() -> pd.DataFrame:
+    """Fetches real-time NFL injury designations from ESPN's keyless public endpoint."""
+    rows = []
     try:
-        events_resp = requests.get(
-            "https://api.the-odds-api.com/v4/sports/americanfootball_nfl/events",
-            params={"apiKey": key},
+        resp = requests.get(
+            "https://site.api.espn.com/apis/site/v2/sports/football/nfl/injuries",
             timeout=8,
         )
-        if events_resp.status_code != 200:
-            return {}
-        events = events_resp.json()[:16]
-
-        markets_param = ",".join(market_map.keys())
-        for ev in events:
-            ev_id = ev.get("id")
-            odds_resp = requests.get(
-                f"https://api.the-odds-api.com/v4/sports/americanfootball_nfl/events/{ev_id}/odds",
-                params={
-                    "apiKey": key,
-                    "regions": "us,us_dfs",
-                    "markets": markets_param,
-                    "oddsFormat": "american",
-                },
-                timeout=8,
-            )
-            if odds_resp.status_code != 200:
-                continue
-            data = odds_resp.json()
-            for book in data.get("bookmakers", []):
-                for mkt in book.get("markets", []):
-                    short_stat = market_map.get(mkt.get("key"))
-                    if not short_stat:
-                        continue
-                    for outcome in mkt.get("outcomes", []):
-                        pname = str(outcome.get("description", "")).strip().lower()
-                        pt = outcome.get("point")
-                        if pname and pt is not None:
-                            live_lines.setdefault((pname, short_stat), []).append(float(pt))
+        if resp.status_code == 200:
+            data = resp.json()
+            for team_entry in data.get("injuries", []):
+                team_abbr = str(team_entry.get("team", {}).get("abbreviation", "")).upper()
+                for item in team_entry.get("injuries", []):
+                    athlete = item.get("athlete", {})
+                    pname = str(athlete.get("displayName", "")).strip()
+                    pos = str(athlete.get("position", {}).get("abbreviation", "")).strip()
+                    status = str(item.get("status", "Active")).strip()
+                    if pname and team_abbr:
+                        rows.append({
+                            "player": pname,
+                            "team": team_abbr,
+                            "pos": pos,
+                            "status": status,
+                        })
     except Exception:
+        pass
+    if rows:
+        return pd.DataFrame(rows).drop_duplicates(subset=["player", "team"]).reset_index(drop=True)
+    return pd.DataFrame(columns=["player", "team", "pos", "status"])
+
+
+@st.cache_data(ttl=900)
+def load_auto_baseline_lines(season: int = 2026) -> dict[tuple[str, str], float]:
+    """
+    Generates keyless baseline benchmark lines (rounded to 0.5) directly from
+    each player's rolling/season averages—identical to the NBA auto-line logic.
+    Returns {(player_name_lower, short_stat): baseline_line}.
+    """
+    metrics = load_nfl_player_metrics(season=season)
+    if metrics.empty:
         return {}
 
-    return {k: round(float(np.median(vals)), 1) for k, vals in live_lines.items() if vals}
+    stat_map = {
+        "pass_yds": "PASS YDS",
+        "pass_tds": "PASS TDS",
+        "rush_yds": "RUSH YDS",
+        "rec_yds": "REC YDS",
+        "rec": "REC",
+    }
+    baselines: dict[tuple[str, str], float] = {}
+
+    for _, row in metrics.iterrows():
+        pname = str(row["player"]).strip().lower()
+        for col, short_stat in stat_map.items():
+            val = float(row.get(col, 0.0))
+            if val >= 0.5:
+                baselines[(pname, short_stat)] = max(0.5, round(val * 2.0) / 2.0)
+
+        rush_rec = float(row.get("rush_yds", 0.0)) + float(row.get("rec_yds", 0.0))
+        if rush_rec >= 5.0:
+            baselines[(pname, "RUSH+REC")] = max(0.5, round(rush_rec * 2.0) / 2.0)
+
+    return baselines
