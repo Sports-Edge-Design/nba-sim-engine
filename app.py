@@ -898,12 +898,15 @@ def run_player_mc_core(
         inj["name"] for inj in team_injuries
         if inj["name"] != player_name and any(k in inj["status"].lower() for k in ["out", "suspend", "inactive", "doubtful"])
     ]
-    recent_dt_cutoff = p_tg["GAME_DT"].nlargest(25).min() if len(p_tg) >= 25 else p_tg["GAME_DT"].min()
+   recent_dt_cutoff = p_tg["GAME_DT"].nlargest(25).min() if len(p_tg) >= 25 else p_tg["GAME_DT"].min()
     for tm_full in auto_out_teammates:
         tm_df = reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] == tm_full)]
         if not tm_df.empty:
             tm_games = set(tm_df["game_id"].unique())
-            usg_weight = float(np.clip(float(tm_df["USG_PCT"].mean()) / 22.0, 0.30, 1.0))
+            tm_usg = float(tm_df["USG_PCT"].mean())
+            tm_min = float(tm_df["MIN_NUM"].mean())
+            tm_arch = tm_df["ARCHETYPE"].iloc[-1] if "ARCHETYPE" in tm_df.columns else p_arch
+            usg_weight = float(np.clip(tm_usg / 22.0, 0.30, 1.0))
             off_g = p_tg[~p_tg["game_id"].isin(tm_games)]
             on_g = p_tg[p_tg["game_id"].isin(tm_games)]
             if len(off_g) >= 3 and len(on_g) >= 3:
@@ -917,43 +920,66 @@ def run_player_mc_core(
                     off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
                     stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.94, 1.09))
                 on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
+            elif tm_min >= 24.0 and tm_usg >= 20.0:
+                # First-time injury fallback: redistribute vacated usage & minutes by archetype
+                arch_match = 1.0 if tm_arch == p_arch else 0.45
+                fallback_min = float(np.clip((tm_min - 20.0) * 0.14 * arch_match, 0.4, 2.2))
+                fallback_usg = float(np.clip((tm_usg - 18.0) * 0.18 * arch_match, 0.3, 2.5))
+                combined_min_delta += fallback_min
+                combined_usg_delta += fallback_usg
+                usg_boost = 1.0 + (fallback_usg / 100.0) * 0.85
+                for s in ["PTS", "AST", "FG3M", "FGA", "FG3A"]:
+                    stat_on_off[s] *= float(np.clip(usg_boost, 1.0, 1.05))
+                on_off_notes.append(f"{tm_full} OUT (1st-time {tm_arch} boost)")
 
     if combined_min_delta > 2.5:
         for s in core_stats:
             if stat_on_off[s] > 1.0:
                 stat_on_off[s] = 1.0 + 0.65 * (stat_on_off[s] - 1.0)
 
-    # Hard cap stacked multi-injury rate multipliers to [-10%, +14%]
+    # Hard cap stacked multi-injury rate multipliers to [-8%, +8%]
     for s in core_stats:
         stat_on_off[s] = float(np.clip(stat_on_off[s], 0.92, 1.08))
+
+    # Schedule fatigue check: B2B + 3-games-in-4-nights detection
+    is_3in4 = False
+    if len(p_tg) >= 3:
+        recent_dates = p_tg["GAME_DT"].tail(2).tolist()
+        target_dt = pd.to_datetime(game_info["game_date"]).normalize()
+        if (target_dt - recent_dates[0]).days <= 3:
+            is_3in4 = True
+
+    fatigue_min_adj = (-1.0 if is_b2b else 0.0) + (-0.5 if is_3in4 else 0.0)
+    fatigue_eff_mult = (0.985 if is_3in4 else 1.0)
 
     combined_min_delta = float(np.clip(combined_min_delta, -3.0, 3.5))
     clean_min_series = player_df["MIN_NUM"][player_df["MIN_NUM"] >= 6.0].clip(upper=40.0)
     if len(clean_min_series) < 3:
         clean_min_series = player_df["MIN_NUM"].clip(upper=40.0)
     ewma_min = float(clean_min_series.ewm(span=12, adjust=False).mean().iloc[-1])
-    proj_min = float(np.clip(round((ewma_min + combined_min_delta + restriction_min_adj) * 2) / 2, 8.0, 37.5))
+    proj_min = float(np.clip(round((ewma_min + combined_min_delta + restriction_min_adj + fatigue_min_adj) * 2) / 2, 8.0, 37.5))
     l10_usg = float(player_df["USG_PCT"].tail(10).mean())
     proj_usg = float(np.clip(l10_usg + combined_usg_delta, 8.0, 45.0))
 
-    # Regressed Matchup & Positional DvP Multipliers (bounded to +/- 7% total)
+    # Regressed Matchup, Pace & Positional DvP Multipliers
     dvp_sub = dvp_df[(dvp_df["OPP_TEAM"] == o_clean) & (dvp_df["ARCHETYPE"] == p_arch)]
     dvp_m = {
         s: (1.0 + 0.55 * (float(dvp_sub[f"{s}_DVP_MULT"].iloc[0]) - 1.0)) if not dvp_sub.empty else 1.0
         for s in core_stats
     }
+    pace_factor = float(np.clip(expected_game_pace / max(lg_avg_pace, 92.0), 0.96, 1.04))
     rk_mults = {
         "PTS": 1.0 + ((int(o_row["DEF_RANK"]) - 15.5) / 14.5) * 0.020,
-        "REB": 1.0 + ((int(o_row["REB_RANK"]) - 15.5) / 14.5) * 0.030,
-        "AST": 1.0 + ((int(o_row["AST_RANK"]) - 15.5) / 14.5) * 0.030,
+        "REB": (1.0 + ((int(o_row["REB_RANK"]) - 15.5) / 14.5) * 0.030) * (1.0 + 0.45 * (pace_factor - 1.0)),
+        "AST": (1.0 + ((int(o_row["AST_RANK"]) - 15.5) / 14.5) * 0.030) * (1.0 + 0.50 * (pace_factor - 1.0)),
         "FG3M": 1.0 + ((int(o_row["FG3_RANK"]) - 15.5) / 14.5) * 0.035,
         "TOV": 1.0 + ((int(o_row["TOV_RANK"]) - 15.5) / 14.5) * 0.030,
         "BLK": 1.0 + ((int(o_row["BLK_RANK"]) - 15.5) / 14.5) * 0.030,
         "STL": 1.0 + ((int(o_row["STL_RANK"]) - 15.5) / 14.5) * 0.030,
-        "FGA": 1.0 + ((int(o_row["FGA_RANK"]) - 15.5) / 14.5) * 0.025,
+        "FGA": (1.0 + ((int(o_row["FGA_RANK"]) - 15.5) / 14.5) * 0.025) * (1.0 + 0.50 * (pace_factor - 1.0)),
         "FG3A": 1.0 + ((int(o_row["FG3A_RANK"]) - 15.5) / 14.5) * 0.030,
     }
-    base_context = env_mult * loc_mult * b2b_mult
+    base_context = env_mult * loc_mult * b2b_mult * fatigue_eff_mult
     ctx_power = {"PTS": 0.75, "REB": 0.45, "AST": 0.65, "FG3M": 0.75, "TOV": 0.55, "BLK": 0.35, "STL": 0.50, "FGA": 0.70, "FG3A": 0.70}
     stat_mults = {}
     for s in core_stats:
