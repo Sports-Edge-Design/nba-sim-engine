@@ -898,7 +898,7 @@ def run_player_mc_core(
         inj["name"] for inj in team_injuries
         if inj["name"] != player_name and any(k in inj["status"].lower() for k in ["out", "suspend", "inactive", "doubtful"])
     ]
-   recent_dt_cutoff = p_tg["GAME_DT"].nlargest(25).min() if len(p_tg) >= 25 else p_tg["GAME_DT"].min()
+    recent_dt_cutoff = p_tg["GAME_DT"].nlargest(25).min() if len(p_tg) >= 25 else p_tg["GAME_DT"].min()
     for tm_full in auto_out_teammates:
         tm_df = reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] == tm_full)]
         if not tm_df.empty:
