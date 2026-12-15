@@ -2118,13 +2118,13 @@ elif st.session_state.active_page == "backtest":
                                 cal_df.at[r_idx, "result"] = "1"
                             else:
                                 cal_df.at[r_idx, "result"] = "0"
-                        graded_count += 1
-                cal_df.to_csv(LOG_FILE, index=False)
-                if graded_count > 0:
-                    st.success(f"Auto-graded {graded_count} completed game(s) from box scores!")
-                    st.rerun()
-                else:
-                    st.info("No new completed box scores matched pending snapshots yet.")
+                            graded_count += 1
+                    cal_df.to_csv(LOG_FILE, index=False)
+                    if graded_count > 0:
+                        st.success(f"Auto-graded {graded_count} completed game(s) from box scores!")
+                        st.rerun()
+                    else:
+                        st.info("No new completed box scores matched pending snapshots yet.")
 
        # 1. Compute Cumulative Season Metrics across ALL dates in cal_df
         graded = cal_df[cal_df["result"].astype(str).isin(["1", "0"])].copy()
