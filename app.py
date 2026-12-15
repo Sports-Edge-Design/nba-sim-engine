@@ -2319,14 +2319,15 @@ elif st.session_state.active_page == "edges":
                 p_row_e = ts_df[ts_df["team_abbreviation"] == p_tm].iloc[0]
                 o_row_e = ts_df[ts_df["team_abbreviation"] == opp_tm].iloc[0]
 
-               clean_mins_e = p_27["MIN_NUM"][p_27["MIN_NUM"] >= 12.0]
-               if len(clean_mins_e) < 3:
-                   clean_mins_e = p_27["MIN_NUM"]
-               proj_min_e = float(clean_mins_e.ewm(span=10, adjust=False).mean().iloc[-1])
-               if proj_min_e < 14.0:
-                   continue
-               min_sd_e = float(np.clip(clean_mins_e.tail(20).std() if len(clean_mins_e) >= 5 else 3.2, 2.5, 5.5))
+                o_row_e = ts_df[ts_df["team_abbreviation"] == opp_tm].iloc[0]
 
+                clean_mins_e = p_27["MIN_NUM"][p_27["MIN_NUM"] >= 12.0]
+                if len(clean_mins_e) < 3:
+                    clean_mins_e = p_27["MIN_NUM"]
+                proj_min_e = float(clean_mins_e.ewm(span=10, adjust=False).mean().iloc[-1])
+                if proj_min_e < 14.0:
+                    continue
+                min_sd_e = float(np.clip(clean_mins_e.tail(20).std() if len(clean_mins_e) >= 5 else 3.2, 2.5, 5.5))
                 pace_m_e = float(np.clip((0.5 * (float(p_row_e["PACE"]) + float(o_row_e["PACE"]))) / lg_pace_edges, 0.93, 1.07))
                 days_gap_e = int((game_info["game_date"].normalize() - p_27["GAME_DT"].iloc[-1].normalize()).days)
                 days_rest_e = max(0, days_gap_e - 1)
