@@ -856,9 +856,9 @@ def run_player_mc_core(
     auto_out_teammates = [
         inj["name"] for inj in team_injuries
         if inj["name"] != player_name and any(k in inj["status"].lower() for k in ["out", "suspend", "inactive", "doubtful"])
-]
-recent_10_ids = set(p_tg["game_id"].tail(10))
-for tm_full in auto_out_teammates:
+    ]
+    recent_10_ids = set(p_tg["game_id"].tail(10))
+    for tm_full in auto_out_teammates:
     tm_df = reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] == tm_full)]
     if not tm_df.empty:
         tm_games = set(tm_df["game_id"].unique())
