@@ -857,30 +857,26 @@ def run_player_mc_core(
         inj["name"] for inj in team_injuries
         if inj["name"] != player_name and any(k in inj["status"].lower() for k in ["out", "suspend", "inactive", "doubtful"])
     ]
-    recent_10_ids = set(p_tg["game_id"].tail(10))
+    recent_dt_cutoff = p_tg["GAME_DT"].nlargest(25).min() if len(p_tg) >= 25 else p_tg["GAME_DT"].min()
     for tm_full in auto_out_teammates:
-    tm_df = reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] == tm_full)]
-    if not tm_df.empty:
-        tm_games = set(tm_df["game_id"].unique())
-        tm_usg = float(tm_df["USG_PCT"].mean())
-        usg_weight = float(np.clip(tm_usg / 22.0, 0.30, 1.0))
+        tm_df = reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] == tm_full)]
+        if not tm_df.empty:
+            tm_games = set(tm_df["game_id"].unique())
+            usg_weight = float(np.clip(float(tm_df["USG_PCT"].mean()) / 22.0, 0.30, 1.0))
+            off_g = p_tg[~p_tg["game_id"].isin(tm_games)]
+            on_g = p_tg[p_tg["game_id"].isin(tm_games)]
+            if len(off_g) >= 3 and len(on_g) >= 3:
+                recent_off_cnt = int((off_g["GAME_DT"] >= recent_dt_cutoff).sum())
+                recency_scale = 0.45 + 0.55 * (recent_off_cnt / max(len(off_g), 1))
+                w = min(1.0, len(off_g) / 14.0) * usg_weight * recency_scale
+                combined_min_delta += (off_g["MIN_NUM"].mean() - on_g["MIN_NUM"].mean()) * w
+                combined_usg_delta += (off_g["USG_PCT"].mean() - on_g["USG_PCT"].mean()) * w
+                for s in core_stats:
+                    on_s = (on_g[s] / on_g["MIN_NUM"]).mean()
+                    off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
+                    stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.94, 1.09))
+                on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
 
-        off_g = p_tg[~p_tg["game_id"].isin(tm_games)]
-        on_g = p_tg[p_tg["game_id"].isin(tm_games)]
-        if len(off_g) >= 3 and len(on_g) >= 3:
-            tm_played_recent = len(recent_10_ids.intersection(tm_games))
-            fresh_absence_scale = tm_played_recent / max(len(recent_10_ids), 1)
-            w = min(1.0, len(off_g) / 14.0) * usg_weight * fresh_absence_scale
-            m_delta = (off_g["MIN_NUM"].mean() - on_g["MIN_NUM"].mean()) * w
-            u_delta = (off_g["USG_PCT"].mean() - on_g["USG_PCT"].mean()) * w
-            pts_pm_delta = ((off_g["PTS"] / off_g["MIN_NUM"]).mean() - (on_g["PTS"] / on_g["MIN_NUM"]).mean()) * 36.0 * w
-            combined_min_delta += m_delta
-            combined_usg_delta += u_delta
-            for s in core_stats:
-                on_s = (on_g[s] / on_g["MIN_NUM"]).mean()
-                off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
-                stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.93, 1.09))
-            on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
     if combined_min_delta > 2.5:
         for s in core_stats:
             if stat_on_off[s] > 1.0:
@@ -1286,7 +1282,7 @@ stat_on_off = {s: 1.0 for s in core_stats}
 combined_min_delta = 0.0
 combined_usg_delta = 0.0
 p_tg = player_df[player_df["team_abbreviation"] == p_team]
-recent_10_ids = set(p_tg["game_id"].tail(10))
+
 for tm_full in injured_teammates:
     tm_df = reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] == tm_full)]
     if not tm_df.empty:
@@ -1297,9 +1293,7 @@ for tm_full in injured_teammates:
         off_g = p_tg[~p_tg["game_id"].isin(tm_games)]
         on_g = p_tg[p_tg["game_id"].isin(tm_games)]
         if len(off_g) >= 3 and len(on_g) >= 3:
-            tm_played_recent = len(recent_10_ids.intersection(tm_games))
-            fresh_absence_scale = tm_played_recent / max(len(recent_10_ids), 1)
-            w = min(1.0, len(off_g) / 14.0) * usg_weight * fresh_absence_scale
+            w = min(1.0, len(off_g) / 14.0) * usg_weight
             m_delta = (off_g["MIN_NUM"].mean() - on_g["MIN_NUM"].mean()) * w
             u_delta = (off_g["USG_PCT"].mean() - on_g["USG_PCT"].mean()) * w
             pts_pm_delta = ((off_g["PTS"] / off_g["MIN_NUM"]).mean() - (on_g["PTS"] / on_g["MIN_NUM"]).mean()) * 36.0 * w
