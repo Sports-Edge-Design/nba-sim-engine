@@ -1798,7 +1798,6 @@ if st.session_state.active_page == "stats":
 
 # ==========================================
 # PAGE 3: WALK-FORWARD BACKTESTING & CALIBRATION
-# ==========================================
 elif st.session_state.active_page == "backtest":
     st.button("⬅️  📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_bt_back")
     st.markdown(f"## 🎯 Walk-Forward Backtesting & Calibration — {player_name}")
@@ -1809,7 +1808,7 @@ elif st.session_state.active_page == "backtest":
     bt_stat_map = {
         "Points": "PTS", "Rebounds": "REB", "Assists": "AST", "PRA": "PRA",
         "Reb + Ast": "RA", "3-Pointers Made": "FG3M", "Turnovers": "TOV",
-        "Blocks": "BLK", "Steals": "STL", "FG Attempted": "FGA", "3PT Attempted": "FG3A","Fantasy Score":"FPTS",
+        "Blocks": "BLK", "Steals": "STL", "FG Attempted": "FGA", "3PT Attempted": "FG3A", "Fantasy Score": "FPTS",
     }
     target_col = bt_stat_map[stat_category]
 
@@ -1859,7 +1858,6 @@ elif st.session_state.active_page == "backtest":
                     opp_code = o_clean
                 o_row_bt = ts_df[ts_df["team_abbreviation"] == opp_code].iloc[0]
 
-                # Minutes & Rest Curve strictly prior to game i
                 proj_min_bt = float(train["MIN_NUM"].ewm(span=10, adjust=False).mean().iloc[-1])
                 min_sd_bt = float(np.clip(train["MIN_NUM"].tail(20).std() if len(train) >= 5 else 3.2, 2.2, 5.5))
 
@@ -1905,9 +1903,9 @@ elif st.session_state.active_page == "backtest":
                         float(dvp_sub_bt[f"{c_stat}_DVP_MULT"].iloc[0])
                         if (not dvp_sub_bt.empty and f"{c_stat}_DVP_MULT" in dvp_sub_bt.columns)
                         else 1.0
-                     )
+                    )
                     final_r = blend_r * c_dvp_bt * pace_m_bt * rest_m_bt
-                   
+
                     r36_bt = pm_hist * 36.0 if len(pm_hist) >= 12 else pm_curr * 36.0
                     m36_bt = max(0.25, float(r36_bt.mean()))
                     v36_bt = max(m36_bt * 1.20, float(r36_bt.var()))
@@ -1916,7 +1914,7 @@ elif st.session_state.active_page == "backtest":
                     u_bt = bt_rng.uniform(0.0001, 0.9999, size=bt_sims)
                     sim_tot_bt += c_weight * nbinom.ppf(
                         u_bt, disp_bt, disp_bt / (disp_bt + np.maximum(0.02, sim_mins_bt * final_r))
-                     )
+                    )
 
                 line_val = (
                     float(benchmark_value)
@@ -1975,58 +1973,154 @@ elif st.session_state.active_page == "backtest":
         m4.metric("60%+ Confidence Hit Rate", f"{hc_acc:.1f}%" if len(hc_df) > 0 else "N/A", f"{len(hc_df)} High-Conf Plays")
         m5.metric("Sample Size", f"{len(bt_df)} Games", f"{len(bt_df) - len(valid_df)} Pushes")
 
-        g1, g2 = st.columns(2)
-        with g1:
-            st.markdown("### 📐 Calibration Reliability Curve")
-            cal = valid_df.copy()
-            cal["Bucket"] = pd.cut(cal["P_Norm"], bins=[0.0, 0.35, 0.50, 0.65, 1.01], labels=["0–35%", "35–50%", "50–65%", "65–100%"])
-            rel = cal.groupby("Bucket", observed=True).agg(Pred=("P_Norm", "mean"), Obs=("Actual Over", "mean"), N=("Actual Over", "count")).reset_index()
-            fig_cal = go.Figure()
-            fig_cal.add_trace(go.Scatter(x=[0, 100], y=[0, 100], mode="lines", name="Perfect", line=dict(dash="dash", color="#64748b")))
-            if not rel.empty:
-                fig_cal.add_trace(go.Scatter(
-                    x=rel["Pred"] * 100.0, y=rel["Obs"] * 100.0, mode="lines+markers+text", name="Model",
-                    text=[f"n={n}" for n in rel["N"]], textposition="top center",
-                    marker=dict(size=10, color="#38bdf8"), line=dict(color="#34d399", width=3)
-                ))
-            fig_cal.update_layout(
-                template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=340,
-                xaxis=dict(range=[0, 100], title="Predicted Over %"), yaxis=dict(range=[0, 105], title="Observed Hit %")
-            )
-            st.plotly_chart(fig_cal, use_container_width=True, config={"displayModeBar": False})
-
-        with g2:
-            st.markdown("### 📈 Projected Mean vs. Actual Output")
-            fig_act = go.Figure()
-            fig_act.add_trace(go.Scatter(x=bt_df["Date"], y=bt_df["Actual"], mode="lines+markers", name="Actual", line=dict(color="#34d399", width=2.5)))
-            fig_act.add_trace(go.Scatter(x=bt_df["Date"], y=bt_df["Proj Mean"], mode="lines+markers", name="Projected", line=dict(color="#38bdf8", width=2.5, dash="dot")))
-            fig_act.update_layout(
-                template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=340, yaxis_title=stat_category
-            )
-            st.plotly_chart(fig_act, use_container_width=True, config={"displayModeBar": False})
-
+        # Walk-Forward Audit Log moved directly beneath KPIs (charts removed)
         st.markdown("### 🧾 Walk-Forward Audit Log")
         render_hud_table(bt_df[["Date", "Opp", "Rest", "Line", "Proj Mean", "Actual", "Error", "P(Over) %", "Lean", "Result"]].iloc[::-1])
 
-        st.markdown("### 📌 Session Live Projection Snapshot")
-        if st.button("📌 Snapshot Current Live Projection to Log"):
-            st.session_state.projection_log.append({
-                "Logged At": datetime.datetime.now(ZoneInfo("America/New_York")).strftime("%b %d %I:%M %p"),
-                "Player": player_name,
-                "Matchup": f"{p_team} vs {o_clean}",
-                "Stat": stat_category,
-                "Line": benchmark_value,
-                "Live Proj Mean": round(proj_mean, 2),
-                "Live Above %": round(above_prob, 1),
-                "Walk-Fwd Acc": f"{acc:.1f}%",
-                "Brier Score": round(brier, 3),
-            })
-        if st.session_state.projection_log:
-            log_df_saved = pd.DataFrame(st.session_state.projection_log)
-            render_hud_table(log_df_saved)
-            st.download_button("⬇️ Download CSV", log_df_saved.to_csv(index=False).encode("utf-8"), "nba_calibration_log.csv", "text/csv")
+    # ==========================================
+    # TOP 15 PICKS SNAPSHOT & OUTCOME RECORD
+    # ==========================================
+    st.markdown("---")
+    st.markdown("### 🏆 Top 15 Picks Snapshot & Outcome Record")
 
-    
+    LOG_FILE = "calibration_log.csv"
+    LOG_COLS = ["date", "matchup", "player", "stat", "pick", "line", "win_prob", "actual", "result"]
+
+    if os.path.exists(LOG_FILE):
+        cal_df = pd.read_csv(LOG_FILE)
+        for col in LOG_COLS:
+            if col not in cal_df.columns:
+                cal_df[col] = ""
+    else:
+        cal_df = pd.DataFrame(columns=LOG_COLS)
+
+    if not cal_df.empty:
+        # Auto-grade any ungraded picks once the box score appears in reg_df on or after the snapshot date
+        stat_code_to_col = {
+            "PTS": "PTS", "REB": "REB", "AST": "AST", "PRA": "PRA", "RA": "RA",
+            "3PM": "FG3M", "TOV": "TOV", "BLK": "BLK", "STL": "STL",
+            "FGA": "FGA", "3PA": "FG3A", "FPTS": "FPTS",
+        }
+        auto_updated = False
+        for idx, row in cal_df.iterrows():
+            cur_res = str(row.get("result", "")).strip()
+            if cur_res in ("", "nan", "None"):
+                p_name = str(row.get("player", ""))
+                s_col = stat_code_to_col.get(str(row.get("stat", "")))
+                snap_dt = pd.to_datetime(row.get("date", ""), errors="coerce")
+                if s_col and pd.notna(snap_dt):
+                    match_games = reg_df[
+                        (reg_df["athlete_display_name"] == p_name)
+                        & (reg_df["GAME_DT"].dt.normalize() >= snap_dt.normalize())
+                    ].sort_values("GAME_DT")
+                    if not match_games.empty:
+                        act_val = float(match_games.iloc[0][s_col])
+                        line_v = float(row["line"])
+                        pick_dir = str(row["pick"]).upper()
+                        cal_df.at[idx, "actual"] = round(act_val, 1)
+                        if act_val == line_v:
+                            cal_df.at[idx, "result"] = "PUSH"
+                        elif (pick_dir == "OVER" and act_val > line_v) or (pick_dir == "UNDER" and act_val < line_v):
+                            cal_df.at[idx, "result"] = "1"
+                        else:
+                            cal_df.at[idx, "result"] = "0"
+                        auto_updated = True
+        if auto_updated:
+            cal_df.to_csv(LOG_FILE, index=False)
+
+        # Overall Correct / Incorrect / Push Record
+        res_clean = cal_df["result"].astype(str).str.strip()
+        hits_cnt = int(res_clean.isin(["1", "1.0"]).sum())
+        misses_cnt = int(res_clean.isin(["0", "0.0"]).sum())
+        pushes_cnt = int((res_clean.str.upper() == "PUSH").sum())
+        graded_total = hits_cnt + misses_cnt
+        overall_acc = (hits_cnt / graded_total * 100.0) if graded_total > 0 else 0.0
+
+        r1, r2, r3, r4, r5 = st.columns(5)
+        r1.metric("Correct (Hits)", f"{hits_cnt}")
+        r2.metric("Incorrect (Misses)", f"{misses_cnt}")
+        r3.metric("Pushes", f"{pushes_cnt}")
+        r4.metric("Overall Record", f"{hits_cnt}-{misses_cnt}-{pushes_cnt}")
+        r5.metric("Hit Rate %", f"{overall_acc:.1f}%" if graded_total > 0 else "—", f"{graded_total} Graded")
+
+        # Date Filter for Top 15 Picks Snapshot
+        avail_dates = sorted(cal_df["date"].dropna().astype(str).unique().tolist(), reverse=True)
+        d_col1, d_col2 = st.columns([1.4, 2.6])
+        with d_col1:
+            selected_snap_date = st.selectbox(
+                "📅 Select Snapshot Date",
+                options=avail_dates,
+                index=0,
+                key="bt_snap_date_filter",
+            )
+
+        day_df = cal_df[cal_df["date"].astype(str) == selected_snap_date].copy()
+        day_res = day_df["result"].astype(str).str.strip()
+        day_hits = int(day_res.isin(["1", "1.0"]).sum())
+        day_misses = int(day_res.isin(["0", "0.0"]).sum())
+        day_pushes = int((day_res.str.upper() == "PUSH").sum())
+
+        with d_col2:
+            st.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+            st.info(
+                f"📆 **{selected_snap_date} Record:** **{day_hits} Hit**  |  **{day_misses} Miss**  |  **{day_pushes} Push**  ({len(day_df)} Picks)"
+            )
+
+        def fmt_outcome(val):
+            s = str(val).strip().upper()
+            if s in ("1", "1.0"):
+                return "✅ HIT"
+            if s in ("0", "0.0"):
+                return "❌ MISS"
+            if s == "PUSH":
+                return "➖ PUSH"
+            return "⏳ PENDING"
+
+        display_snap = pd.DataFrame({
+            "#": range(1, len(day_df) + 1),
+            "Date": day_df["date"],
+            "Matchup": day_df["matchup"],
+            "Player": day_df["player"],
+            "Stat": day_df["stat"],
+            "Pick": day_df["pick"],
+            "Line": day_df["line"],
+            "Sim Prob %": day_df["win_prob"].apply(lambda x: f"{float(x):.1f}%"),
+            "Actual": day_df["actual"].apply(lambda x: "—" if pd.isna(x) or str(x).strip() == "" else x),
+            "Outcome": day_df["result"].apply(fmt_outcome),
+        })
+        render_hud_table(display_snap)
+
+        with st.expander("✏️ Manual Grade Override / Edit Snapshot Results", expanded=False):
+            edited_day = st.data_editor(
+                day_df[LOG_COLS],
+                use_container_width=True,
+                key=f"edit_snap_{selected_snap_date}",
+                column_config={
+                    "result": st.column_config.SelectboxColumn(
+                        "Result (1=Hit, 0=Miss, PUSH)",
+                        options=["", "1", "0", "PUSH"],
+                        default="",
+                    )
+                },
+            )
+            c_s1, c_s2 = st.columns(2)
+            with c_s1:
+                if st.button("💾 Save Graded Results", key="save_bt_snap_btn"):
+                    cal_df.update(edited_day)
+                    cal_df.to_csv(LOG_FILE, index=False)
+                    st.success("Saved!")
+                    st.rerun()
+            with c_s2:
+                st.download_button(
+                    "⬇️ Download All Snapshots CSV",
+                    data=cal_df.to_csv(index=False),
+                    file_name="nba_top15_snapshots.csv",
+                    mime="text/csv",
+                    key="dl_bt_snap_btn",
+                )
+    else:
+        st.info("No Top 15 snapshots saved yet. Go to **⚡ Top Picks** and click **📌 Snapshot** to send the top 15 picks here.")
+
     render_nav_bar(team_injuries)
 elif st.session_state.active_page == "fantasy":
     st.button("⬅️ 📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
@@ -2374,25 +2468,21 @@ elif st.session_state.active_page == "edges":
     st.caption("Snapshot your engine's pre-game probabilities before tip-off, then grade actual box score results (`1` = Hit, `0` = Miss) to measure live hit rate and Brier calibration.")
 
     LOG_FILE = "calibration_log.csv"
-    LOG_COLS = ["date", "matchup", "player", "stat", "pick", "line", "win_prob", "result"]
+    LOG_COLS = ["date", "matchup", "player", "stat", "pick", "line", "win_prob", "actual", "result"]
 
-    if os.path.exists(LOG_FILE):
-        cal_df = pd.read_csv(LOG_FILE)
-    else:
-        cal_df = pd.DataFrame(columns=LOG_COLS)
+    if "edge_candidates" in locals() and edge_candidates:
+        if st.button("📌 Snapshot", key="snap_top15_edges"):
+            if os.path.exists(LOG_FILE):
+                cal_df = pd.read_csv(LOG_FILE)
+                for col in LOG_COLS:
+                    if col not in cal_df.columns:
+                        cal_df[col] = ""
+            else:
+                cal_df = pd.DataFrame(columns=LOG_COLS)
 
-    # Find the list of top edge dicts in local scope (e.g., top_edges / edge_rows)
-    _edge_candidates = [
-        v for v in locals().values()
-        if isinstance(v, list) and len(v) > 0 and isinstance(v[0], dict) and "Sim Prob %" in v[0]
-    ]
-    _active_edges = _edge_candidates[0] if _edge_candidates else []
-
-    if _active_edges:
-        if st.button("📌 Snapshot Top Edges Before Tip-Off", key="snap_cal_edges"):
             today_str = datetime.datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d")
             new_rows = []
-            for edge in _active_edges[:10]:
+            for edge in edge_candidates[:15]:
                 new_rows.append({
                     "date": today_str,
                     "matchup": edge.get("Matchup", ""),
@@ -2401,57 +2491,11 @@ elif st.session_state.active_page == "edges":
                     "pick": edge.get("Direction", ""),
                     "line": edge.get("Line", 0.0),
                     "win_prob": round(float(edge.get("Sim Prob %", 50.0)), 1),
+                    "actual": "",
                     "result": "",
                 })
             combined_cal = pd.concat([cal_df, pd.DataFrame(new_rows)], ignore_index=True)
             combined_cal = combined_cal.drop_duplicates(subset=["date", "player", "stat", "line"], keep="first")
             combined_cal.to_csv(LOG_FILE, index=False)
-            st.success("Pre-game probabilities locked! Grade them after tonight's games finish.")
-            cal_df = combined_cal
-
-    if not cal_df.empty:
-        edited_cal = st.data_editor(
-            cal_df,
-            num_rows="dynamic",
-            use_container_width=True,
-            key="live_cal_editor",
-            column_config={
-                "result": st.column_config.SelectboxColumn(
-                    "Result (1=Hit, 0=Miss)",
-                    options=["", "1", "0", "PUSH"],
-                    default="",
-                )
-            },
-        )
-        c_save, c_dl = st.columns(2)
-        with c_save:
-            if st.button("💾 Save Graded Results", key="save_cal_btn"):
-                edited_cal.to_csv(LOG_FILE, index=False)
-                st.success("Graded results saved!")
-                cal_df = edited_cal
-        with c_dl:
-            st.download_button(
-                "⬇️ Download Calibration CSV Backup",
-                data=edited_cal.to_csv(index=False),
-                file_name="nba_sim_calibration_log.csv",
-                mime="text/csv",
-                key="dl_cal_btn",
-            )
-
-        graded = cal_df[cal_df["result"].astype(str).isin(["1", "0", "1.0", "0.0"])].copy()
-        if not graded.empty:
-            graded["hit"] = graded["result"].astype(float)
-            graded["prob_dec"] = graded["win_prob"].astype(float) / 100.0
-
-            actual_acc = graded["hit"].mean() * 100.0
-            pred_acc = graded["prob_dec"].mean() * 100.0
-            over_pct = (graded["pick"] == "OVER").mean() * 100.0
-            brier = ((graded["prob_dec"] - graded["hit"]) ** 2).mean()
-
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Graded Picks", len(graded))
-            m2.metric("Actual Hit Rate", f"{actual_acc:.1f}%", f"{actual_acc - pred_acc:+.1f}% vs model")
-            m3.metric("Over / Under Split", f"{over_pct:.0f}% / {100 - over_pct:.0f}%")
-            m4.metric("Brier Score", f"{brier:.4f}", "< 0.250 beats coin flip", delta_color="inverse")
-    else:
-        st.caption("No pre-game edges logged yet. Run your Top Picks scan and click 'Snapshot Top Edges Before Tip-Off' to begin tracking.")
+            st.session_state.active_page = "backtest"
+            st.rerun()
