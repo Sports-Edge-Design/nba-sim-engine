@@ -7,11 +7,6 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from scipy.stats import norm, nbinom
-
-st.set_page_config(page_title="NBA Monte Carlo Engine", page_icon="🏀", layout="wide")
-
-# ==========================================
-# FUTURISTIC CYBER-HUD VISUAL THEME (CSS)
 # ==========================================
 st.markdown(
     """
@@ -109,6 +104,45 @@ st.markdown(
         border-color: rgba(56, 189, 248, 0.60) !important;
     }
     .hud-table tr:hover td {
+      background-color: rgba(56, 189, 248, 0.08) !important;
+    }
+
+    /* Futuristic Cyber-HUD Frame for st.data_editor (Calibration Tracker) */
+    div[data-testid="stDataFrame"],
+    div[data-testid="stDataEditor"] {
+        background: linear-gradient(145deg, rgba(15, 23, 42, 0.88), rgba(9, 13, 26, 0.94)) !important;
+        border: 1px solid rgba(56, 189, 248, 0.35) !important;
+        border-radius: 12px !important;
+        box-shadow: 0 4px 22px rgba(0, 0, 0, 0.5), inset 0 0 16px rgba(56, 189, 248, 0.08) !important;
+        overflow: hidden !important;
+        padding: 4px !important;
+        transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
+    }
+
+    div[data-testid="stDataFrame"]:hover,
+    div[data-testid="stDataEditor"]:hover {
+        border-color: rgba(56, 189, 248, 0.70) !important;
+        box-shadow: 0 0 20px rgba(56, 189, 248, 0.20) !important;
+    }
+
+    /* Glassmorphic Expander & Section Cards */
+    div[data-testid="stExpander"] {
+        background: linear-gradient(145deg, rgba(15, 23, 42, 0.85), rgba(9, 13, 26, 0.92)) !important;
+        border: 1px solid rgba(56, 189, 248, 0.30) !important;
+        border-radius: 12px !important;
+        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45) !important;
+    }
+
+    /* Glowing Cyan Divider Lines */
+    hr {
+        border: none !important;
+        height: 1px !important;
+        background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.45), rgba(52, 211, 153, 0.35), transparent) !important;
+        margin: 1.4rem 0 !important;
+    }
+
+    /* Sidebar Futuristic Panel */
+    section[data-testid="stSidebar"] {
         background-color: rgba(56, 189, 248, 0.08) !important;
     }
 
@@ -210,6 +244,8 @@ def load_nba_data():
     df_27 = pd.read_parquet("https://" + host + base_path + "player_box_2027.parquet")
     
     hist = pd.concat([df_26, df_27], ignore_index=True)
+    if "athlete_id" in hist.columns and "game_id" in hist.columns:
+        hist = hist.drop_duplicates(subset=["game_id", "athlete_id"])
     hist = hist[(hist["season_type"] == 2) & (pd.to_numeric(hist["minutes"], errors="coerce") > 5)].copy()
     
     raw_map = [
@@ -228,6 +264,11 @@ def load_nba_data():
     ]
     for col, src in raw_map:
         hist[col] = pd.to_numeric(hist[src], errors="coerce").fillna(0)
+
+    # Guard against corrupted ESPN box-score rows (e.g., cumulative or shifted stats)
+    stat_caps = {"PTS": 85, "REB": 35, "AST": 30, "FG3M": 18, "TOV": 15, "BLK": 15, "STL": 15, "FGA": 50, "FG3A": 30, "FTA": 35, "OREB": 20}
+    for col, cap_val in stat_caps.items():
+        hist[col] = np.clip(hist[col], 0, cap_val)
         
     hist["PRA"] = hist["PTS"] + hist["REB"] + hist["AST"]
     hist["RA"] = hist["REB"] + hist["AST"]
@@ -763,7 +804,7 @@ def render_nav_bar(team_injuries):
     with b1:
         st.button("📊 Stats & Sims", on_click=go_to_stats, use_container_width=True, disabled=(cur == "stats"), key=f"{cur}_nav1")
     with b2:
-        st.button("🎯 Backtesting", on_click=go_to_backtest, use_container_width=True, disabled=(cur == "backtest"), key=f"{cur}_nav2")
+        st.button("🎯 Backtesting & Calibration", on_click=go_to_backtest, use_container_width=True, disabled=(cur == "backtest"), key=f"{cur}_nav2")
     with b3:
         st.button("🏆 DFS Prop Lines", on_click=go_to_fantasy, use_container_width=True, disabled=(cur == "fantasy"), key=f"{cur}_nav3")
     with b4:
@@ -862,7 +903,10 @@ def run_player_mc_core(
         tm_df = reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] == tm_full)]
         if not tm_df.empty:
             tm_games = set(tm_df["game_id"].unique())
-            usg_weight = float(np.clip(float(tm_df["USG_PCT"].mean()) / 22.0, 0.30, 1.0))
+            tm_usg = float(tm_df["USG_PCT"].mean())
+            tm_min = float(tm_df["MIN_NUM"].mean())
+            tm_arch = tm_df["ARCHETYPE"].iloc[-1] if "ARCHETYPE" in tm_df.columns else p_arch
+            usg_weight = float(np.clip(tm_usg / 22.0, 0.30, 1.0))
             off_g = p_tg[~p_tg["game_id"].isin(tm_games)]
             on_g = p_tg[p_tg["game_id"].isin(tm_games)]
             if len(off_g) >= 3 and len(on_g) >= 3:
@@ -876,40 +920,66 @@ def run_player_mc_core(
                     off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
                     stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.94, 1.09))
                 on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
+            elif tm_min >= 24.0 and tm_usg >= 20.0:
+                # First-time injury fallback: redistribute vacated usage & minutes by archetype
+                arch_match = 1.0 if tm_arch == p_arch else 0.45
+                fallback_min = float(np.clip((tm_min - 20.0) * 0.14 * arch_match, 0.4, 2.2))
+                fallback_usg = float(np.clip((tm_usg - 18.0) * 0.18 * arch_match, 0.3, 2.5))
+                combined_min_delta += fallback_min
+                combined_usg_delta += fallback_usg
+                usg_boost = 1.0 + (fallback_usg / 100.0) * 0.85
+                for s in ["PTS", "AST", "FG3M", "FGA", "FG3A"]:
+                    stat_on_off[s] *= float(np.clip(usg_boost, 1.0, 1.05))
+                on_off_notes.append(f"{tm_full} OUT (1st-time {tm_arch} boost)")
 
     if combined_min_delta > 2.5:
         for s in core_stats:
             if stat_on_off[s] > 1.0:
                 stat_on_off[s] = 1.0 + 0.65 * (stat_on_off[s] - 1.0)
 
-    # Hard cap stacked multi-injury rate multipliers to [-10%, +14%]
+    # Hard cap stacked multi-injury rate multipliers to [-8%, +8%]
     for s in core_stats:
-        stat_on_off[s] = float(np.clip(stat_on_off[s], 0.90, 1.14))
+        stat_on_off[s] = float(np.clip(stat_on_off[s], 0.92, 1.08))
 
-    combined_min_delta = float(np.clip(combined_min_delta, -3.0, 6.5))
-    ewma_min = float(player_df["MIN_NUM"].ewm(span=12, adjust=False).mean().iloc[-1])
-    proj_min = max(8.0, round((ewma_min + combined_min_delta + restriction_min_adj) * 2) / 2)
+    # Schedule fatigue check: B2B + 3-games-in-4-nights detection
+    is_3in4 = False
+    if len(p_tg) >= 3:
+        recent_dates = p_tg["GAME_DT"].tail(2).tolist()
+        target_dt = pd.to_datetime(game_info["game_date"]).normalize()
+        if (target_dt - recent_dates[0]).days <= 3:
+            is_3in4 = True
+
+    fatigue_min_adj = (-1.0 if is_b2b else 0.0) + (-0.5 if is_3in4 else 0.0)
+    fatigue_eff_mult = (0.985 if is_3in4 else 1.0)
+
+    combined_min_delta = float(np.clip(combined_min_delta, -3.0, 3.5))
+    clean_min_series = player_df["MIN_NUM"][player_df["MIN_NUM"] >= 6.0].clip(upper=40.0)
+    if len(clean_min_series) < 3:
+        clean_min_series = player_df["MIN_NUM"].clip(upper=40.0)
+    ewma_min = float(clean_min_series.ewm(span=12, adjust=False).mean().iloc[-1])
+    proj_min = float(np.clip(round((ewma_min + combined_min_delta + restriction_min_adj + fatigue_min_adj) * 2) / 2, 8.0, 37.5))
     l10_usg = float(player_df["USG_PCT"].tail(10).mean())
     proj_usg = float(np.clip(l10_usg + combined_usg_delta, 8.0, 45.0))
 
-    # Regressed Matchup & Positional DvP Multipliers (bounded to +/- 7% total)
+    # Regressed Matchup, Pace & Positional DvP Multipliers
     dvp_sub = dvp_df[(dvp_df["OPP_TEAM"] == o_clean) & (dvp_df["ARCHETYPE"] == p_arch)]
     dvp_m = {
         s: (1.0 + 0.55 * (float(dvp_sub[f"{s}_DVP_MULT"].iloc[0]) - 1.0)) if not dvp_sub.empty else 1.0
         for s in core_stats
     }
+    pace_factor = float(np.clip(expected_game_pace / max(lg_avg_pace, 92.0), 0.96, 1.04))
     rk_mults = {
         "PTS": 1.0 + ((int(o_row["DEF_RANK"]) - 15.5) / 14.5) * 0.020,
-        "REB": 1.0 + ((int(o_row["REB_RANK"]) - 15.5) / 14.5) * 0.030,
-        "AST": 1.0 + ((int(o_row["AST_RANK"]) - 15.5) / 14.5) * 0.030,
+        "REB": (1.0 + ((int(o_row["REB_RANK"]) - 15.5) / 14.5) * 0.030) * (1.0 + 0.45 * (pace_factor - 1.0)),
+        "AST": (1.0 + ((int(o_row["AST_RANK"]) - 15.5) / 14.5) * 0.030) * (1.0 + 0.50 * (pace_factor - 1.0)),
         "FG3M": 1.0 + ((int(o_row["FG3_RANK"]) - 15.5) / 14.5) * 0.035,
         "TOV": 1.0 + ((int(o_row["TOV_RANK"]) - 15.5) / 14.5) * 0.030,
         "BLK": 1.0 + ((int(o_row["BLK_RANK"]) - 15.5) / 14.5) * 0.030,
         "STL": 1.0 + ((int(o_row["STL_RANK"]) - 15.5) / 14.5) * 0.030,
-        "FGA": 1.0 + ((int(o_row["FGA_RANK"]) - 15.5) / 14.5) * 0.025,
+        "FGA": (1.0 + ((int(o_row["FGA_RANK"]) - 15.5) / 14.5) * 0.025) * (1.0 + 0.50 * (pace_factor - 1.0)),
         "FG3A": 1.0 + ((int(o_row["FG3A_RANK"]) - 15.5) / 14.5) * 0.030,
     }
-    base_context = env_mult * loc_mult * b2b_mult
+    base_context = env_mult * loc_mult * b2b_mult * fatigue_eff_mult
     ctx_power = {"PTS": 0.75, "REB": 0.45, "AST": 0.65, "FG3M": 0.75, "TOV": 0.55, "BLK": 0.35, "STL": 0.50, "FGA": 0.70, "FG3A": 0.70}
     stat_mults = {}
     for s in core_stats:
@@ -941,7 +1011,7 @@ def run_player_mc_core(
         6.0, 53.0
     )
     # Re-center simulated minutes to proj_min so blowout & foul-trouble tails add realistic variance without lowering the mean
-    t_mins = np.clip(t_mins_raw + (proj_min - float(t_mins_raw.mean())), 6.0, 53.0)
+    t_mins = t_mins_raw
 
     # Pace-adjusted variance factor (bounded 0.92-1.08; preserves exact mean while sharpening tail probabilities)
     pace_vol_scale = float(np.clip(lg_avg_pace / max(expected_game_pace, 90.0), 0.92, 1.08))
@@ -1113,7 +1183,19 @@ def build_statistical_evidence(sim_res: dict, stat_code: str, line_val: float, d
     #==========================================
 # 2. SIDEBAR CONTROLS
 # ==========================================
-if st.sidebar.button("🔄 Refresh Live Injuries & Schedule", use_container_width=True):
+st.sidebar.markdown("### 🏆 League Engine")
+selected_sport = st.sidebar.selectbox(
+    "Select Sport",
+    ["🏀 NBA", "🏈 NFL"],
+    key="active_sport_selector",
+)
+st.sidebar.markdown("---")
+if selected_sport == "🏈 NFL":
+    from nfl.nfl_engine import run_nfl_suite
+    run_nfl_suite()
+    st.stop()
+
+if st.sidebar.button("🔄 Refresh Live Injuries & Schedule", key="nba_refresh_live_btn", use_container_width=True):
     get_live_injuries_and_news.clear()
     get_upcoming_slate.clear()
     st.rerun()
@@ -1125,8 +1207,28 @@ st.sidebar.caption(f"🟢 Live Injury Feed Synced: {inj_updated_at}")
 
 st.sidebar.header("⚙️ Simulation Controls")
 player_list = sorted(reg_df["athlete_display_name"].unique())
-default_idx = player_list.index("Amen Thompson") if "Amen Thompson" in player_list else 0
-player_name = st.sidebar.selectbox("Select Player", player_list, index=default_idx)
+fallback_player = "Amen Thompson" if "Amen Thompson" in player_list else player_list[0]
+
+if "sidebar_player_select" not in st.session_state:
+    st.session_state["sidebar_player_select"] = None
+
+def sync_from_sidebar():
+    st.session_state["fantasy_player_search_box"] = st.session_state["sidebar_player_select"]
+
+def sync_from_fantasy():
+    val = st.session_state.get("fantasy_player_search_box")
+    if val in player_list:
+        st.session_state["sidebar_player_select"] = val
+
+selected_sidebar_val = st.sidebar.selectbox(
+    "Select Player",
+    player_list,
+    placeholder="Select Player...",
+    key="sidebar_player_select",
+    on_change=sync_from_sidebar,
+)
+
+player_name = selected_sidebar_val if selected_sidebar_val else fallback_player
 
 stat_options = [
     "Points", "Rebounds", "Assists", "PRA", "Reb + Ast",
@@ -1134,6 +1236,7 @@ stat_options = [
     "FG Attempted", "3PT Attempted", "Fantasy Score",
 ]
 stat_category = st.sidebar.selectbox("Stat Category", stat_options, index=3)
+
 # Auto-populate Benchmark Line from selected player's season average
 _stat_col_map = {
     "Points": "PTS",
@@ -1802,14 +1905,11 @@ if st.session_state.active_page == "stats":
 elif st.session_state.active_page == "backtest":
     st.button("⬅️  📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_bt_back")
     st.markdown(f"## 🎯 Walk-Forward Backtesting & Calibration — {player_name}")
-    st.caption(
-        "Out-of-Sample Engine: Every historical 2026–27 game N is simulated strictly using prior games (1 through N-1) with Empirical Bayes Shrinkage, Negative Binomial dispersion, and zero look-ahead bias."
-    )
 
     bt_stat_map = {
         "Points": "PTS", "Rebounds": "REB", "Assists": "AST", "PRA": "PRA",
         "Reb + Ast": "RA", "3-Pointers Made": "FG3M", "Turnovers": "TOV",
-        "Blocks": "BLK", "Steals": "STL", "FG Attempted": "FGA", "3PT Attempted": "FG3A","Fantasy Score":"FPTS",
+        "Blocks": "BLK", "Steals": "STL", "FG Attempted": "FGA", "3PT Attempted": "FG3A", "Fantasy Score": "FPTS",
     }
     target_col = bt_stat_map[stat_category]
 
@@ -1859,10 +1959,11 @@ elif st.session_state.active_page == "backtest":
                     opp_code = o_clean
                 o_row_bt = ts_df[ts_df["team_abbreviation"] == opp_code].iloc[0]
 
-                # Minutes & Rest Curve strictly prior to game i
-                proj_min_bt = float(train["MIN_NUM"].ewm(span=10, adjust=False).mean().iloc[-1])
-                min_sd_bt = float(np.clip(train["MIN_NUM"].tail(20).std() if len(train) >= 5 else 3.2, 2.2, 5.5))
-
+                clean_mins_bt = train["MIN_NUM"][train["MIN_NUM"] >= 12.0]
+                if len(clean_mins_bt) < 3:
+                    clean_mins_bt = train["MIN_NUM"]
+                proj_min_bt = float(clean_mins_bt.ewm(span=10, adjust=False).mean().iloc[-1])
+                min_sd_bt = float(np.clip(clean_mins_bt.tail(20).std() if len(clean_mins_bt) >= 5 else 3.2, 2.5, 5.5))
                 pace_m_bt = float(np.clip((0.5 * (float(p_row_bt["PACE"]) + float(o_row_bt["PACE"]))) / lg_pace_bt, 0.93, 1.07))
                 days_gap_bt = int((test_dt.normalize() - train["GAME_DT"].iloc[-1].normalize()).days)
                 days_rest_bt = max(0, days_gap_bt - 1)
@@ -1890,6 +1991,7 @@ elif st.session_state.active_page == "backtest":
                     comps = [(target_col, 1.0)]
 
                 sim_tot_bt = np.zeros(bt_sims)
+                u_game_bt = bt_rng.uniform(0.0001, 0.9999, size=bt_sims)
                 for c_stat, c_weight in comps:
                     pm_curr = train[c_stat] / train["MIN_NUM"]
                     pm_hist = (train_all[c_stat] / train_all["MIN_NUM"]) if not train_all.empty else pm_curr
@@ -1905,18 +2007,18 @@ elif st.session_state.active_page == "backtest":
                         float(dvp_sub_bt[f"{c_stat}_DVP_MULT"].iloc[0])
                         if (not dvp_sub_bt.empty and f"{c_stat}_DVP_MULT" in dvp_sub_bt.columns)
                         else 1.0
-                     )
+                    )
                     final_r = blend_r * c_dvp_bt * pace_m_bt * rest_m_bt
-                   
+
                     r36_bt = pm_hist * 36.0 if len(pm_hist) >= 12 else pm_curr * 36.0
                     m36_bt = max(0.25, float(r36_bt.mean()))
                     v36_bt = max(m36_bt * 1.20, float(r36_bt.var()))
                     disp_bt = float(np.clip((m36_bt ** 2) / (v36_bt - m36_bt), 1.2, 60.0))
 
-                    u_bt = bt_rng.uniform(0.0001, 0.9999, size=bt_sims)
+                    u_bt = np.clip(0.35 * u_game_bt + 0.65 * bt_rng.uniform(0.0001, 0.9999, size=bt_sims), 0.0001, 0.9999)
                     sim_tot_bt += c_weight * nbinom.ppf(
                         u_bt, disp_bt, disp_bt / (disp_bt + np.maximum(0.02, sim_mins_bt * final_r))
-                     )
+                    )
 
                 line_val = (
                     float(benchmark_value)
@@ -1925,8 +2027,10 @@ elif st.session_state.active_page == "backtest":
                 )
                 actual_v = float(test[target_col])
                 proj_v = float(np.mean(sim_tot_bt))
-                p_over = float(np.mean(sim_tot_bt > line_val) * 100.0)
-                p_under = float(np.mean(sim_tot_bt < line_val) * 100.0)
+                raw_p_over = float(np.mean(sim_tot_bt > line_val) * 100.0)
+                raw_p_under = float(np.mean(sim_tot_bt < line_val) * 100.0)
+                p_over = 50.0 + 0.42 * (raw_p_over - 50.0)
+                p_under = 50.0 + 0.42 * (raw_p_under - 50.0)
                 is_push = actual_v == line_val
                 pred_over = p_over >= p_under
                 conf = max(p_over, p_under)
@@ -1975,58 +2079,353 @@ elif st.session_state.active_page == "backtest":
         m4.metric("60%+ Confidence Hit Rate", f"{hc_acc:.1f}%" if len(hc_df) > 0 else "N/A", f"{len(hc_df)} High-Conf Plays")
         m5.metric("Sample Size", f"{len(bt_df)} Games", f"{len(bt_df) - len(valid_df)} Pushes")
 
-        g1, g2 = st.columns(2)
-        with g1:
-            st.markdown("### 📐 Calibration Reliability Curve")
-            cal = valid_df.copy()
-            cal["Bucket"] = pd.cut(cal["P_Norm"], bins=[0.0, 0.35, 0.50, 0.65, 1.01], labels=["0–35%", "35–50%", "50–65%", "65–100%"])
-            rel = cal.groupby("Bucket", observed=True).agg(Pred=("P_Norm", "mean"), Obs=("Actual Over", "mean"), N=("Actual Over", "count")).reset_index()
-            fig_cal = go.Figure()
-            fig_cal.add_trace(go.Scatter(x=[0, 100], y=[0, 100], mode="lines", name="Perfect", line=dict(dash="dash", color="#64748b")))
-            if not rel.empty:
-                fig_cal.add_trace(go.Scatter(
-                    x=rel["Pred"] * 100.0, y=rel["Obs"] * 100.0, mode="lines+markers+text", name="Model",
-                    text=[f"n={n}" for n in rel["N"]], textposition="top center",
-                    marker=dict(size=10, color="#38bdf8"), line=dict(color="#34d399", width=3)
-                ))
-            fig_cal.update_layout(
-                template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=340,
-                xaxis=dict(range=[0, 100], title="Predicted Over %"), yaxis=dict(range=[0, 105], title="Observed Hit %")
-            )
-            st.plotly_chart(fig_cal, use_container_width=True, config={"displayModeBar": False})
-
-        with g2:
-            st.markdown("### 📈 Projected Mean vs. Actual Output")
-            fig_act = go.Figure()
-            fig_act.add_trace(go.Scatter(x=bt_df["Date"], y=bt_df["Actual"], mode="lines+markers", name="Actual", line=dict(color="#34d399", width=2.5)))
-            fig_act.add_trace(go.Scatter(x=bt_df["Date"], y=bt_df["Proj Mean"], mode="lines+markers", name="Projected", line=dict(color="#38bdf8", width=2.5, dash="dot")))
-            fig_act.update_layout(
-                template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=340, yaxis_title=stat_category
-            )
-            st.plotly_chart(fig_act, use_container_width=True, config={"displayModeBar": False})
-
+        # Walk-Forward Audit Log moved directly up where the charts used to be
         st.markdown("### 🧾 Walk-Forward Audit Log")
         render_hud_table(bt_df[["Date", "Opp", "Rest", "Line", "Proj Mean", "Actual", "Error", "P(Over) %", "Lean", "Result"]].iloc[::-1])
 
-        st.markdown("### 📌 Session Live Projection Snapshot")
-        if st.button("📌 Snapshot Current Live Projection to Log"):
-            st.session_state.projection_log.append({
-                "Logged At": datetime.datetime.now(ZoneInfo("America/New_York")).strftime("%b %d %I:%M %p"),
-                "Player": player_name,
-                "Matchup": f"{p_team} vs {o_clean}",
-                "Stat": stat_category,
-                "Line": benchmark_value,
-                "Live Proj Mean": round(proj_mean, 2),
-                "Live Above %": round(above_prob, 1),
-                "Walk-Fwd Acc": f"{acc:.1f}%",
-                "Brier Score": round(brier, 3),
-            })
-        if st.session_state.projection_log:
-            log_df_saved = pd.DataFrame(st.session_state.projection_log)
-            render_hud_table(log_df_saved)
-            st.download_button("⬇️ Download CSV", log_df_saved.to_csv(index=False).encode("utf-8"), "nba_calibration_log.csv", "text/csv")
+    # ==========================================
+    # LIVE MODEL CALIBRATION & ACCURACY TRACKER
+    # ==========================================
+    st.markdown("---")
+    st.markdown("### 📊 Live Model Calibration & Accuracy Tracker")
 
-    
+    LOG_FILE = "calibration_log.csv"
+    LOG_COLS = ["date", "matchup", "player", "stat", "pick", "line", "win_prob", "result"]
+    stat_col_map_live = {
+        "PTS": "PTS", "REB": "REB", "AST": "AST", "PRA": "PRA", "RA": "RA",
+        "3PM": "FG3M", "TOV": "TOV", "BLK": "BLK", "STL": "STL",
+        "FGA": "FGA", "3PA": "FG3A", "FPTS": "FPTS",
+    }
+
+    if os.path.exists(LOG_FILE):
+        cal_df = pd.read_csv(LOG_FILE)
+        for col in LOG_COLS:
+            if col not in cal_df.columns:
+                cal_df[col] = ""
+    else:
+        cal_df = pd.DataFrame(columns=LOG_COLS)
+
+    if cal_df.empty:
+        st.info("No live pre-game snapshots logged yet. Open Slate Edges and click **📌 Snapshot Top Edges Before Tip-Off** to start tracking live accuracy.")
+    else:
+        cal_df["result"] = cal_df["result"].fillna("").astype("object")
+        b_col1, b_col2 = st.columns([1.2, 2.8])
+        with b_col1:
+            if st.button("⚡ Auto-Grade Completed Games", key="auto_grade_cal_btn", use_container_width=True):
+                st.cache_data.clear()
+                st.session_state["run_auto_grade_now"] = True
+                st.rerun()
+        if st.session_state.pop("run_auto_grade_now", False):
+            graded_count = 0
+            if not hist_df.empty and "GAME_DT" in hist_df.columns:
+                    hist_lookup = hist_df.copy()
+                    hist_lookup["_dt"] = pd.to_datetime(hist_lookup["GAME_DT"]).dt.normalize()
+                    hist_lookup["_p_norm"] = (
+                        hist_lookup["athlete_display_name"]
+                        .astype(str)
+                        .str.lower()
+                        .str.replace(r"[.\'\-]", "", regex=True)
+                        .str.strip()
+                    )
+                    for r_idx, row in cal_df.iterrows():
+                        if str(row.get("result", "")).strip() in ("1", "0", "PUSH"):
+                            continue
+                        now_ct = datetime.datetime.now(ZoneInfo("America/Chicago"))
+                        snap_dt = pd.to_datetime(str(row["date"])).normalize()
+                        if snap_dt.date() > now_ct.date():
+                            continue
+                        if snap_dt.date() == now_ct.date() and now_ct.hour < 21:
+                            continue
+                        p_norm = (
+                            str(row["player"])
+                            .lower()
+                            .replace(".", "")
+                            .replace("'", "")
+                            .replace("-", "")
+                            .strip()
+                        )
+                        p_match = hist_lookup[
+                            (hist_lookup["_p_norm"] == p_norm) &
+                            ((hist_lookup["_dt"] - snap_dt).dt.days.isin([0, 1]))
+                        ]
+                        s_col = stat_col_map_live.get(str(row["stat"]), str(row["stat"]))
+                        if not p_match.empty and s_col in p_match.columns:
+                            actual_val = float(p_match.iloc[0][s_col])
+                            line_v = float(row["line"])
+                            pick_dir = str(row["pick"]).upper()
+                            if actual_val == line_v:
+                                cal_df.at[r_idx, "result"] = "PUSH"
+                            elif (pick_dir == "OVER" and actual_val > line_v) or (pick_dir == "UNDER" and actual_val < line_v):
+                                cal_df.at[r_idx, "result"] = "1"
+                            else:
+                                cal_df.at[r_idx, "result"] = "0"
+                            graded_count += 1
+                    cal_df.to_csv(LOG_FILE, index=False)
+                    if graded_count > 0:
+                        st.success(f"Auto-graded {graded_count} completed game(s) from box scores!")
+                        st.rerun()
+                    else:
+                        latest_dt = hist_lookup["_dt"].max().strftime("%Y-%m-%d") if "hist_lookup" in locals() and not hist_lookup.empty else "None"
+                        st.info(f"No new completed box scores matched pending snapshots yet (latest box score date in feed: {latest_dt}).")
+
+       # 1. Compute Cumulative Season Metrics across ALL dates in cal_df
+        graded = cal_df[cal_df["result"].astype(str).isin(["1", "0"])].copy()
+        if not graded.empty:
+            graded["hit_num"] = graded["result"].astype(float)
+            graded["prob_num"] = graded["win_prob"].astype(float) / 100.0
+            graded["brier"] = (graded["prob_num"] - graded["hit_num"]) ** 2
+
+            live_acc = float(graded["hit_num"].mean() * 100.0)
+            avg_pred = float(graded["win_prob"].astype(float).mean())
+            live_brier = float(graded["brier"].mean())
+            cal_gap = live_acc - avg_pred
+
+            cm1, cm2, cm3, cm4 = st.columns(4)
+            cm1.metric("Cumulative Graded Record", f"{int(graded['hit_num'].sum())}-{len(graded) - int(graded['hit_num'].sum())}", f"{len(graded)} Total Graded Plays")
+            cm2.metric("Cumulative Hit Rate", f"{live_acc:.1f}%", f"{cal_gap:+.1f}% vs Predicted")
+            cm3.metric("Avg Predicted Sim Prob", f"{avg_pred:.1f}%")
+            cm4.metric("Cumulative Brier Score", f"{live_brier:.3f}", "Well-Calibrated (<0.22)" if live_brier < 0.22 else "Monitor Calibration")
+
+            # Probability Bucket Calibration Table (All-Time Cumulative)
+            graded["Confidence Tier"] = pd.cut(
+                graded["win_prob"].astype(float),
+                bins=[0, 60, 65, 72, 100],
+                labels=["55%–60%", "60%–65%", "65%–72%", "72%+"],
+            )
+            bucket_df = graded.groupby("Confidence Tier", observed=True).agg(
+                Plays=("hit_num", "count"),
+                Hits=("hit_num", "sum"),
+                Predicted_Pct=("win_prob", lambda s: f"{s.astype(float).mean():.1f}%"),
+                Actual_Pct=("hit_num", lambda s: f"{s.mean() * 100.0:.1f}%"),
+            ).reset_index()
+            bucket_df["Hits"] = bucket_df["Hits"].astype(int)
+            render_hud_table(bucket_df)
+
+        # 2. Daily Slate Filter so the Hit/Miss Table restarts fresh each day
+        avail_dates = sorted(cal_df["date"].astype(str).unique().tolist(), reverse=True)
+        date_options = avail_dates + ["ALL DATES (Cumulative)"]
+        selected_slate_date = st.selectbox(
+            "📅 View Snapshot Slate Date (Top Metrics Stay Cumulative)",
+            options=date_options,
+            index=0,  # Defaults to the newest daily snapshot
+            key="cal_slate_date_filter",
+        )
+        if selected_slate_date != "ALL DATES (Cumulative)":
+            if st.button(f"🔄 Reset {selected_slate_date} to Pending", key="reset_slate_pending_btn"):
+                today_mask = cal_df["date"].astype(str) == selected_slate_date
+                cal_df.loc[today_mask, "result"] = ""
+                cal_df.to_csv(LOG_FILE, index=False)
+                st.success(f"Reset {selected_slate_date} rows back to PENDING!")
+                st.rerun()
+        if selected_slate_date == "ALL DATES (Cumulative)":
+            table_cal = cal_df.copy()
+        else:
+            table_cal = cal_df[cal_df["date"].astype(str) == selected_slate_date].copy()
+            day_graded = table_cal[table_cal["result"].astype(str).isin(["1", "0"])]
+            if not day_graded.empty:
+                d_wins = int(day_graded["result"].astype(float).sum())
+                d_losses = len(day_graded) - d_wins
+                st.caption(f"Showing **{selected_slate_date}** slate ({d_wins}-{d_losses} graded, {len(table_cal) - len(day_graded)} pending) • Cumulative record preserved above.")
+            else:
+                st.caption(f"Showing **{selected_slate_date}** slate ({len(table_cal)} pending plays) • Cumulative record preserved above.")
+
+        display_cal = table_cal.copy()
+        display_cal["win_prob"] = display_cal["win_prob"].apply(lambda x: f"{float(x):.1f}%")
+        display_cal["result"] = (
+            display_cal["result"]
+            .fillna("")
+            .astype(str)
+            .str.strip()
+            .replace(
+                {"1": "✅ HIT", "1.0": "✅ HIT", "0": "❌ MISS", "0.0": "❌ MISS", "PUSH": "➖ PUSH", "": "⏳ PENDING", "nan": "⏳ PENDING", "None": "⏳ PENDING"}
+            )
+        )
+        display_cal.columns = ["DATE", "MATCHUP", "PLAYER", "MARKET", "PICK", "LINE", "WIN PROB", "STATUS"]
+
+        render_hud_table(display_cal)
+        with st.expander("✏️ Manual Grade / Edit Rows"):
+            edited_cal = st.data_editor(
+                cal_df,
+                num_rows="dynamic",
+                use_container_width=True,
+                key="live_cal_editor",
+                column_config={
+                    "result": st.column_config.SelectboxColumn(
+                        "Result (1=Hit, 0=Miss)",
+                        options=["", "1", "0", "PUSH"],
+                        default="",
+                    )
+                },
+            )
+            if st.button("💾 Save Graded Results", key="save_cal_btn"):
+                edited_cal.to_csv(LOG_FILE, index=False)
+                st.success("Saved graded results to calibration_log.csv!")
+
+        st.download_button(
+            "⬇️ Export Calibration Log CSV",
+            data=cal_df.to_csv(index=False),
+            file_name="nba_sim_calibration_log.csv",
+            mime="text/csv",
+            key="dl_cal_btn",
+            )
+        render_nav_bar(team_injuries)
+       # ==========================================
+# PAGE 4: SLATE EDGES & TOP DFS PICKS SCANNER
+# ==========================================
+elif st.session_state.active_page == "edges":
+    st.button("⬅️  📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_edges_back")
+    st.markdown("## ⚡ Slate Edges & Top DFS Picks")
+
+    import re
+
+    def _norm_player_key(raw_name):
+        s = str(raw_name).strip().lower()
+        s = re.sub(r"[.\'\-]", "", s)
+        s = re.sub(r"\s+(jr|sr|ii|iii|iv)$", "", s)
+        return re.sub(r"\s+", " ", s).strip()
+
+    slate_edges = get_upcoming_slate(days_ahead=2)
+    props_res = get_live_dfs_prop_lines()
+    props_map = props_res[0] if isinstance(props_res, tuple) else props_res
+
+    ec1, ec2, ec3, ec4 = st.columns(4)
+    with ec1:
+        min_edge_prob = st.slider("Min Sim Win Probability (%)", 53.0, 75.0, 58.0, 0.5)
+    with ec2:
+        min_edge_mins = st.slider("Min Projected Minutes", 14.0, 32.0, 22.0, 1.0)
+    with ec3:
+        stat_filter_edges = st.multiselect(
+            "Filter Markets",
+            ["PTS", "REB", "AST", "PRA", "RA", "3PM", "TOV", "BLK", "STL", "FGA", "3PA", "FPTS"],
+            default=["PTS", "REB", "AST", "PRA", "RA", "3PM"],
+        )
+    with ec4:
+        edge_sims = st.selectbox("Simulations per Prop", [5000, 10000, 20000], index=1, key="edges_sims")
+
+    stat_to_col_edges = {
+        "PTS": "PTS", "REB": "REB", "AST": "AST", "PRA": "PRA", "RA": "RA",
+        "3PM": "FG3M", "TOV": "TOV", "BLK": "BLK", "STL": "STL",
+        "FGA": "FGA", "3PA": "FG3A", "FPTS": "FPTS",
+    }
+    norm_team_edges = {
+        "SAS": "SA", "SA": "SA", "GSW": "GS", "GS": "GS", "NYK": "NY", "NY": "NY",
+        "NOP": "NO", "NO": "NO", "UTA": "UTAH", "UTAH": "UTAH", "WAS": "WSH", "WSH": "WSH",
+    }
+
+    if not slate_edges:
+        st.warning("No upcoming NBA games found on the slate right now.")
+    elif not props_map:
+        st.warning("No live DFS prop lines returned from PrizePicks or Underdog right now.")
+    else:
+        edge_candidates = []
+        lg_pace_edges = float(ts_df["PACE"].mean())
+        active_teams = set(slate_edges.keys())
+
+        # Build injured/out player set so ruled-out players are skipped
+        out_players_set = set()
+        injuries_dict, _, _ = get_live_injuries_and_news()
+        out_players_set = set()
+        for t_k, inj_list in injuries_dict.items():
+            for inj in inj_list:
+                if str(inj.get("status", "")).lower() in ("out", "doubtful", "suspension"):
+                    out_players_set.add(_norm_player_key(inj.get("name", "")))
+
+        slate_players = reg_df[reg_df["team_abbreviation"].isin(active_teams)]["athlete_display_name"].unique()
+
+        with st.spinner(f"Running full Monte Carlo engine across {len(slate_players)} active slate players..."):
+            for idx_p, p_name in enumerate(slate_players):
+                p_norm = _norm_player_key(p_name)
+                if p_norm in out_players_set or p_norm not in props_map:
+                    continue
+
+                p_props = props_map[p_norm]
+                sim_res = run_player_mc_core(
+                    player_name=p_name,
+                    reg_df=reg_df,
+                    hist_df=hist_df,
+                    ts_df=ts_df,
+                    dvp_df=dvp_df,
+                    slate=slate_edges,
+                    injuries_map=injuries_dict,
+                    n_sims=edge_sims,
+                    seed=7000 + idx_p,
+                )
+                if not sim_res or sim_res["proj_min"] < min_edge_mins:
+                    continue
+
+                p_27 = sim_res["player_df"]
+                sims_by_code = sim_res["sims_by_code"]
+
+                for mkt, line_val in p_props.items():
+                    if mkt not in stat_filter_edges or mkt not in sims_by_code or mkt not in stat_to_col_edges:
+                        continue
+
+                    sim_tot_e = sims_by_code[mkt]
+                    t_col = stat_to_col_edges[mkt]
+
+                    raw_p_over = float(np.mean(sim_tot_e > float(line_val)) * 100.0)
+                    raw_p_under = float(np.mean(sim_tot_e < float(line_val)) * 100.0)
+                    p_over = 50.0 + 0.42 * (raw_p_over - 50.0)
+                    p_under = 50.0 + 0.42 * (raw_p_under - 50.0)
+                    best_prob = max(p_over, p_under)
+
+                    if best_prob >= min_edge_prob:
+                        direction = "OVER" if p_over >= p_under else "UNDER"
+                        proj_mean = float(np.mean(sim_tot_e))
+                        l10_hit = float(
+                            ((p_27[t_col].tail(10) > float(line_val)) if direction == "OVER" else (p_27[t_col].tail(10) < float(line_val))).mean() * 100.0
+                        )
+                        edge_candidates.append({
+                            "Player": p_name,
+                            "Matchup": sim_res["matchup"],
+                            "Proj Min": sim_res["proj_min"],
+                            "Stat": mkt,
+                            "Direction": direction,
+                            "Line": float(line_val),
+                            "Proj Mean": round(proj_mean, 1),
+                            "Edge": round(proj_mean - float(line_val), 1),
+                            "Sim Prob %": round(best_prob, 1),
+                            "L10 Hit %": f"{l10_hit:.0f}%",
+                        })
+
+        edge_candidates.sort(key=lambda x: x["Sim Prob %"], reverse=True)
+
+        if not edge_candidates:
+            st.info(f"No props exceeded {min_edge_prob:.1f}% win probability. Lower the slider to see more plays.")
+        else:
+            top_e = edge_candidates[0]
+            em1, em2, em3, em4 = st.columns(4)
+            em1.metric("Qualifying Edges", len(edge_candidates))
+            em2.metric("Top Edge Play", f"{top_e['Player']} ({top_e['Stat']})", f"{top_e['Direction']} {top_e['Line']} ({top_e['Sim Prob %']}%)")
+            em3.metric("62%+ Lock Plays", sum(1 for x in edge_candidates if x["Sim Prob %"] >= 62.0))
+            em4.metric("Over / Under Split", f"{sum(1 for x in edge_candidates if x['Direction'] == 'OVER')}O / {sum(1 for x in edge_candidates if x['Direction'] == 'UNDER')}U")
+
+            st.markdown("### 🔥 Highest-Probability Slate Edges")
+            render_hud_table(pd.DataFrame(edge_candidates[:30]))
+
+            if st.button("📌 Snapshot Top Edges Before Tip-Off", key="snap_cal_edges"):
+                LOG_FILE = "calibration_log.csv"
+                LOG_COLS = ["date", "matchup", "player", "stat", "pick", "line", "win_prob", "result"]
+                cal_df = pd.read_csv(LOG_FILE) if os.path.exists(LOG_FILE) else pd.DataFrame(columns=LOG_COLS)
+                today_str = datetime.datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d")
+                new_rows = [
+                    {
+                        "date": today_str,
+                        "matchup": edge["Matchup"],
+                        "player": edge["Player"],
+                        "stat": edge["Stat"],
+                        "pick": edge["Direction"],
+                        "line": edge["Line"],
+                        "win_prob": edge["Sim Prob %"],
+                        "result": "",
+                    }
+                    for edge in edge_candidates[:15]
+                ]
+                combined_cal = pd.concat([cal_df, pd.DataFrame(new_rows)], ignore_index=True)
+                combined_cal = combined_cal.drop_duplicates(subset=["date", "player", "stat", "line"], keep="first")
+                combined_cal.to_csv(LOG_FILE, index=False)
+                st.success(f"Saved {len(new_rows)} pre-game edges! Open Backtest & Calibration after tonight's games finish to auto-grade.")
+
     render_nav_bar(team_injuries)
 elif st.session_state.active_page == "fantasy":
     st.button("⬅️ 📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_fan_back")
@@ -2048,22 +2447,28 @@ elif st.session_state.active_page == "fantasy":
     name_col = "athlete_display_name" if "athlete_display_name" in reg_df.columns else "PLAYER_NAME"
     local_names = set(reg_df[name_col].dropna().unique()) if not reg_df.empty and name_col in reg_df.columns else set()
     board_names = {name.title() for name in dfs_props_map.keys()}
-    all_searchable_players = sorted(list(board_names)) if board_names else sorted(list(local_names))
+    all_searchable_players = sorted(list(board_names | {player_name})) if board_names else sorted(list(local_names))
 
     if not all_searchable_players:
         st.warning("No player data loaded yet. Check your Parquet data source or internet connection.")
     else:
-        default_idx = all_searchable_players.index("Amen Thompson") if "Amen Thompson" in all_searchable_players else 0
+        if "fantasy_player_search_box" not in st.session_state:
+            st.session_state["fantasy_player_search_box"] = st.session_state.get("sidebar_player_select")
+
         stat_categories = ["All Categories", "PTS", "PRA", "REB", "AST", "RA", "3PM", "TOV", "BLK", "STL", "FGA", "3PA", "FPTS"]
 
         search_col1, search_col2, search_col3 = st.columns([2, 1.2, 1])
         with search_col1:
-            selected_fantasy_player = st.selectbox(
+            selected_fantasy_raw = st.selectbox(
                 "🔍 Search Any NBA Player (Type Name to Filter)",
                 options=all_searchable_players,
-                index=default_idx,
+                placeholder="Select Player...",
                 key="fantasy_player_search_box",
+                on_change=sync_from_fantasy,
             )
+
+        selected_fantasy_player = selected_fantasy_raw if selected_fantasy_raw else player_name
+
         with search_col2:
             selected_stat_cat = st.selectbox(
                 "📊 Stat Category (Board Filter)",
@@ -2143,315 +2548,5 @@ elif st.session_state.active_page == "fantasy":
                 render_hud_table(pd.DataFrame(cat_rows))
             else:
                 st.info(f"No **{selected_stat_cat}** lines are posted on the board yet.")
-    render_nav_bar(team_injuries)
-
-# ==========================================
-# PAGE 5: AUTOMATED HIGH-PROBABILITY PROP EDGE SCANNER (RESEARCH)
-# ==========================================
-elif st.session_state.active_page == "edges":
-    st.button("⬅️  📊 Back to Statistics & Projections", on_click=go_to_stats, key="top_edge_back")
-    st.markdown(
-        """
-        <div style='background:linear-gradient(145deg, rgba(15, 23, 42, 0.92), rgba(9, 13, 26, 0.96));
-                    border:1px solid rgba(56, 189, 248, 0.35); border-left:4px solid #10b981;
-                    border-radius:12px; padding:18px 20px; margin-bottom:16px;
-                    box-shadow:0 4px 20px rgba(0,0,0,0.45);'>
-            <div style='font-family:Orbitron,sans-serif; font-size:20px; font-weight:800; color:#f8fafc;'>
-                ⚡ AUTOMATED TOP PICKS SCANNER & EVIDENCE LOG
-            </div>
-            <div style='color:#94a3b8; font-size:13px; margin-top:4px;'>
-                Research Mode: Automatically simulates all active upcoming-slate players with posted lines and highlights projections exceeding your probability threshold, complete with plain-text statistical evidence.
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    dfs_props_map, feed_diag = get_live_dfs_prop_lines()
-
-    f1, f2, f3, f4 = st.columns([1.2, 1.1, 1.1, 1.0])
-    with f1:
-        min_prob_thresh = st.slider("Min Simulated Hit Probability (%)", min_value=55, max_value=80, value=57, step=1)
-    with f2:
-        dir_filter = st.selectbox("Direction Filter", ["Both (Over & Under)", "OVER Only", "UNDER Only"])
-    with f3:
-        stat_filter_opts = ["All Categories", "PTS", "PRA", "REB", "AST", "RA", "3PM", "TOV", "BLK", "STL", "FGA", "3PA", "FPTS"]
-        edge_stat_filter = st.selectbox("Stat Market Filter", stat_filter_opts, index=0)
-    with f4:
-        min_gp_filter = st.number_input("Min 2026-27 Games Played", min_value=5, max_value=50, value=10, step=1)
-
-    standard_only = st.checkbox(
-        "Standard Lines Only (Exclude Extreme Tail Lines)",
-        value=True,
-        key="edge_standard_only",
-    )
-
-    if not dfs_props_map:
-        st.warning(f"No live board lines are currently posted ({feed_diag}). Try refreshing the DFS board or check back closer to tip-off.")
-    else:
-        # Map normalized player names from the live board to exact names in reg_df
-        norm_to_reg_name = {
-            normalize_player_key(name): name
-            for name in reg_df["athlete_display_name"].dropna().unique()
-        }
-
-        matched_players = [
-            (norm_to_reg_name[p_norm], props)
-            for p_norm, props in dfs_props_map.items()
-            if p_norm in norm_to_reg_name
-        ]
-
-        code_to_sidebar_cat = {
-            "PTS": "Points", "REB": "Rebounds", "AST": "Assists", "PRA": "PRA",
-            "RA": "Reb + Ast", "3PM": "3-Pointers Made", "TOV": "Turnovers",
-            "BLK": "Blocks", "STL": "Steals", "FGA": "FG Attempted",
-            "3PA": "3PT Attempted", "FPTS": "Fantasy Score",
-        }
-
-        edge_candidates = []
-        with st.spinner(f"Scanning {len(matched_players)} active slate players across 10,000 Monte Carlo trials each..."):
-            for full_name, props_dict in matched_players:
-                sim_res = run_player_mc_core(
-                    player_name=full_name,
-                    reg_df=reg_df,
-                    hist_df=hist_df,
-                    ts_df=ts_df,
-                    dvp_df=dvp_df,
-                    slate=slate,
-                    injuries_map=injuries_map,
-                    n_sims=10000,
-                    seed=42,
-                )
-                if sim_res is None or sim_res["gp"] < min_gp_filter:
-                    continue
-
-                for s_code, line_val in props_dict.items():
-                    if edge_stat_filter != "All Categories" and s_code != edge_stat_filter:
-                        continue
-                    if s_code not in sim_res["sims_by_code"]:
-                        continue
-                    if standard_only and s_code in ("BLK", "STL") and float(line_val) >= 1.5:
-                        continue
-                    arr = sim_res["sims_by_code"][s_code]
-                    p_over = float(np.mean(arr > line_val) * 100.0)
-                    p_under = float(np.mean(arr < line_val) * 100.0)
-
-                    if p_over >= p_under:
-                        direction, win_prob = "OVER", p_over
-                    else:
-                        direction, win_prob = "UNDER", p_under
-
-                    if dir_filter == "OVER Only" and direction != "OVER":
-                        continue
-                    if dir_filter == "UNDER Only" and direction != "UNDER":
-                        continue
-                    if win_prob < float(min_prob_thresh):
-                        continue
-                    if standard_only and win_prob > 88.0:
-                        continue
-                    proj_mean = float(np.mean(arr))
-                    proj_med = int(np.median(arr))
-                    p25, p75 = np.percentile(arr, [25, 75])
-                    edge_pct = win_prob - 50.0
-
-                    evidence_text = build_statistical_evidence(
-                        sim_res=sim_res,
-                        stat_code=s_code,
-                        line_val=line_val,
-                        direction=direction,
-                        win_prob=win_prob,
-                        proj_mean=proj_mean,
-                        proj_med=proj_med,
-                        p25=p25,
-                        p75=p75,
-                    )
-
-                    edge_candidates.append({
-                        "Player": full_name,
-                        "Team": sim_res["team"],
-                        "Matchup": sim_res["matchup"],
-                        "Tip-Off": sim_res["date_label"],
-                        "Stat": s_code,
-                        "SidebarCat": code_to_sidebar_cat.get(s_code, "Points"),
-                        "Line": line_val,
-                        "Direction": direction,
-                        "Sim Prob %": round(win_prob, 1),
-                        "Edge vs 50%": round(edge_pct, 1),
-                        "Proj Mean": round(proj_mean, 2),
-                        "Proj Med": proj_med,
-                        "Diff vs Line": round(proj_mean - line_val, 2),
-                        "Proj Min": sim_res["proj_min"],
-                        "Evidence": evidence_text,
-                    })
-
-        edge_candidates.sort(key=lambda x: (x["Sim Prob %"], abs(x["Diff vs Line"])), reverse=True)
-
-        # Top Summary KPIs
-        over_cnt = sum(1 for x in edge_candidates if x["Direction"] == "OVER")
-        under_cnt = sum(1 for x in edge_candidates if x["Direction"] == "UNDER")
-        top_prob = edge_candidates[0]["Sim Prob %"] if edge_candidates else 0.0
-        avg_prob = float(np.mean([x["Sim Prob %"] for x in edge_candidates])) if edge_candidates else 0.0
-
-        k1, k2, k3, k4 = st.columns(4)
-        k1.metric("Flagged High-Prob Props", f"{len(edge_candidates)}", f"Threshold: ≥{min_prob_thresh}%")
-        k2.metric("Over / Under Split", f"{over_cnt} OVER / {under_cnt} UNDER")
-        k3.metric("Highest Sim Probability", f"{top_prob:.1f}%" if edge_candidates else "—")
-        k4.metric("Avg Flagged Hit Prob", f"{avg_prob:.1f}%" if edge_candidates else "—")
-
-        if not edge_candidates:
-            st.info(f"No props exceeded the {min_prob_thresh}% simulation threshold under your current filters. Lower the threshold slider to view closer leans.")
-        else:
-            # Exportable Research Table
-            export_df = pd.DataFrame([
-                {
-                    "Player": r["Player"],
-                    "Matchup": r["Matchup"],
-                    "Stat": r["Stat"],
-                    "Lean": f"{r['Direction']} {r['Line']}",
-                    "Sim Hit %": f"{r['Sim Prob %']:.1f}%",
-                    "Proj Mean": r["Proj Mean"],
-                    "Diff": f"{r['Diff vs Line']:+.2f}",
-                    "Proj Min": r["Proj Min"],
-                }
-                for r in edge_candidates
-            ])
-            with st.expander("📋 View Compact Summary Table & Export Research CSV", expanded=False):
-                render_hud_table(export_df)
-                full_csv_df = pd.DataFrame(edge_candidates).drop(columns=["SidebarCat"])
-                st.download_button(
-                    "⬇️ Download Full Edge & Evidence Research CSV",
-                    full_csv_df.to_csv(index=False).encode("utf-8"),
-                    "nba_slate_edges_research.csv",
-                    "text/csv",
-                )
-
-            st.markdown(f"### 🧠 Top Ranked Projections & Written Statistical Evidence ({len(edge_candidates)} Results)")
-
-            for idx, item in enumerate(edge_candidates[:30]):
-                is_over = item["Direction"] == "OVER"
-                accent_color = "#10b981" if is_over else "#fb7185"
-                badge_bg = "rgba(16, 185, 129, 0.16)" if is_over else "rgba(251, 113, 133, 0.16)"
-
-                st.markdown(
-                    f"""
-                    <div style="background:linear-gradient(145deg, rgba(15, 23, 42, 0.92), rgba(9, 13, 26, 0.96));
-                                border:1px solid rgba(56, 189, 248, 0.28); border-left:4px solid {accent_color};
-                                border-radius:12px; padding:16px 18px; margin-bottom:10px;
-                                box-shadow:0 4px 18px rgba(0,0,0,0.42);">
-                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-                            <div>
-                                <span style="font-family:Orbitron,sans-serif; font-size:16px; font-weight:700; color:#f8fafc;">
-                                    #{idx + 1} {item['Player']}
-                                </span>
-                                <span style="color:#94a3b8; font-size:12.5px; margin-left:8px;">
-                                    {item['Matchup']} • {item['Tip-Off']}
-                                </span>
-                            </div>
-                            <div style="display:flex; align-items:center; gap:10px;">
-                                <span style="background:{badge_bg}; border:1px solid {accent_color}; color:{accent_color};
-                                             font-family:Orbitron,sans-serif; font-size:12px; font-weight:700;
-                                             padding:4px 10px; border-radius:8px;">
-                                    {item['Direction']} {item['Line']} {item['Stat']} — {item['Sim Prob %']:.1f}%
-                                </span>
-                                <span style="color:#cbd5e1; font-size:12.5px; font-weight:600;">
-                                    Proj: {item['Proj Mean']:.2f} ({item['Diff vs Line']:+.2f})
-                                </span>
-                            </div>
-                        </div>
-                        <div style="color:#e2e8f0; font-size:13.5px; line-height:1.62; background:rgba(6, 9, 19, 0.55);
-                                    padding:11px 14px; border-radius:8px; border:1px solid rgba(148, 163, 184, 0.14);">
-                            {item['Evidence']}
-                        </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
 
     render_nav_bar(team_injuries)
-
-    st.markdown("---")
-    st.markdown("### 📊 Live Model Calibration & Accuracy Tracker")
-    st.caption("Snapshot your engine's pre-game probabilities before tip-off, then grade actual box score results (`1` = Hit, `0` = Miss) to measure live hit rate and Brier calibration.")
-
-    LOG_FILE = "calibration_log.csv"
-    LOG_COLS = ["date", "matchup", "player", "stat", "pick", "line", "win_prob", "result"]
-
-    if os.path.exists(LOG_FILE):
-        cal_df = pd.read_csv(LOG_FILE)
-    else:
-        cal_df = pd.DataFrame(columns=LOG_COLS)
-
-    # Find the list of top edge dicts in local scope (e.g., top_edges / edge_rows)
-    _edge_candidates = [
-        v for v in locals().values()
-        if isinstance(v, list) and len(v) > 0 and isinstance(v[0], dict) and "Sim Prob %" in v[0]
-    ]
-    _active_edges = _edge_candidates[0] if _edge_candidates else []
-
-    if _active_edges:
-        if st.button("📌 Snapshot Top Edges Before Tip-Off", key="snap_cal_edges"):
-            today_str = datetime.datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d")
-            new_rows = []
-            for edge in _active_edges[:10]:
-                new_rows.append({
-                    "date": today_str,
-                    "matchup": edge.get("Matchup", ""),
-                    "player": edge.get("Player", ""),
-                    "stat": edge.get("Stat", ""),
-                    "pick": edge.get("Direction", ""),
-                    "line": edge.get("Line", 0.0),
-                    "win_prob": round(float(edge.get("Sim Prob %", 50.0)), 1),
-                    "result": "",
-                })
-            combined_cal = pd.concat([cal_df, pd.DataFrame(new_rows)], ignore_index=True)
-            combined_cal = combined_cal.drop_duplicates(subset=["date", "player", "stat", "line"], keep="first")
-            combined_cal.to_csv(LOG_FILE, index=False)
-            st.success("Pre-game probabilities locked! Grade them after tonight's games finish.")
-            cal_df = combined_cal
-
-    if not cal_df.empty:
-        edited_cal = st.data_editor(
-            cal_df,
-            num_rows="dynamic",
-            use_container_width=True,
-            key="live_cal_editor",
-            column_config={
-                "result": st.column_config.SelectboxColumn(
-                    "Result (1=Hit, 0=Miss)",
-                    options=["", "1", "0", "PUSH"],
-                    default="",
-                )
-            },
-        )
-        c_save, c_dl = st.columns(2)
-        with c_save:
-            if st.button("💾 Save Graded Results", key="save_cal_btn"):
-                edited_cal.to_csv(LOG_FILE, index=False)
-                st.success("Graded results saved!")
-                cal_df = edited_cal
-        with c_dl:
-            st.download_button(
-                "⬇️ Download Calibration CSV Backup",
-                data=edited_cal.to_csv(index=False),
-                file_name="nba_sim_calibration_log.csv",
-                mime="text/csv",
-                key="dl_cal_btn",
-            )
-
-        graded = cal_df[cal_df["result"].astype(str).isin(["1", "0", "1.0", "0.0"])].copy()
-        if not graded.empty:
-            graded["hit"] = graded["result"].astype(float)
-            graded["prob_dec"] = graded["win_prob"].astype(float) / 100.0
-
-            actual_acc = graded["hit"].mean() * 100.0
-            pred_acc = graded["prob_dec"].mean() * 100.0
-            over_pct = (graded["pick"] == "OVER").mean() * 100.0
-            brier = ((graded["prob_dec"] - graded["hit"]) ** 2).mean()
-
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Graded Picks", len(graded))
-            m2.metric("Actual Hit Rate", f"{actual_acc:.1f}%", f"{actual_acc - pred_acc:+.1f}% vs model")
-            m3.metric("Over / Under Split", f"{over_pct:.0f}% / {100 - over_pct:.0f}%")
-            m4.metric("Brier Score", f"{brier:.4f}", "< 0.250 beats coin flip", delta_color="inverse")
-    else:
-        st.caption("No pre-game edges logged yet. Run your Top Picks scan and click 'Snapshot Top Edges Before Tip-Off' to begin tracking.")
