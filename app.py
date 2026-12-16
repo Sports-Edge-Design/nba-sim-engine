@@ -1002,7 +1002,7 @@ for tm_full in auto_out_teammates:
             sim_stats["PTS"] * 1.0 + sim_stats["REB"] * 1.2 + sim_stats["AST"] * 1.5
             + sim_stats["BLK"] * 3.0 + sim_stats["STL"] * 3.0 - sim_stats["TOV"] * 1.0
         ),
-   }
+    }
 
     return {
         "player_name": player_name,
