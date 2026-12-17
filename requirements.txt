@@ -7,3 +7,6 @@ scipy
 pyarrow
 nflreadpy
 polars
+nba_api
+pyarrow
+pandas
