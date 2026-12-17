@@ -1250,15 +1250,17 @@ o_row = ts_df[ts_df["team_abbreviation"] == o_clean].iloc[0]
 
 lg_avg_pace = float(ts_df["PACE"].mean())
 expected_game_pace = 0.5 * (float(p_row["PACE"]) + float(o_row["PACE"]))
-pace_mult = float(np.clip(expected_game_pace / lg_avg_pace, 0.93, 1.07))
+pace_mult = float(np.clip(expected_game_pace / lg_avg_pace, 0.95, 1.05))
 implied_team_pts = (expected_total / 2.0) - (expected_margin / 2.0)
-pts_env_ratio = float(np.clip(implied_team_pts / float(p_row["TEAM_PPG"]), 0.90, 1.10))
-env_mult = 0.30 * pace_mult + 0.70 * pts_env_ratio
+raw_pts_env = float(np.clip(implied_team_pts / float(p_row["TEAM_PPG"]), 0.93, 1.07))
+pts_env_ratio = 1.0 + 0.55 * (raw_pts_env - 1.0)
+env_mult = 0.45 * pace_mult + 0.55 * pts_env_ratio
 
 team_games_dates = reg_df[reg_df["team_abbreviation"] == p_team]["GAME_DT"].drop_duplicates().sort_values()
 target_dt = game_info["game_date"]
 is_b2b = ((target_dt - team_games_dates.iloc[-1].normalize()).days == 1) if not team_games_dates.empty else False
-b2b_mult = 0.975 if is_b2b else 1.0
+b2b_penalty_pct = 1.5
+b2b_mult = (1.0 - b2b_penalty_pct / 100.0) if is_b2b else 1.0
 
 # Dampened Home/Away Splits (requires >=15 games, 50% regression toward 1.0)
 if override_location == "NEUTRAL":
@@ -1272,8 +1274,8 @@ else:
         if len(sub_loc) >= 15:
             all_pra_m = (player_full_hist["PRA"] / player_full_hist["MIN_NUM"]).mean()
             loc_pra_m = (sub_loc["PRA"] / sub_loc["MIN_NUM"]).mean()
-            raw_loc_mult = float(np.clip(loc_pra_m / max(all_pra_m, 0.05), 0.94, 1.06))
-            loc_mult = 1.0 + 0.50 * (raw_loc_mult - 1.0)
+            raw_loc_mult = float(np.clip(loc_pra_m / max(all_pra_m, 0.05), 0.95, 1.05))
+            loc_mult = 1.0 + 0.40 * (raw_loc_mult - 1.0)
 
 szn_usg = float(player_df["USG_PCT"].mean())
 l10_usg = float(player_df["USG_PCT"].tail(10).mean())
@@ -1289,6 +1291,7 @@ stat_on_off = {s: 1.0 for s in core_stats}
 combined_min_delta = 0.0
 combined_usg_delta = 0.0
 p_tg = player_df[player_df["team_abbreviation"] == p_team]
+recent_dt_cutoff = p_tg["GAME_DT"].nlargest(25).min() if len(p_tg) >= 25 else p_tg["GAME_DT"].min()
 
 for tm_full in injured_teammates:
     tm_df = reg_df[(reg_df["team_abbreviation"] == p_team) & (reg_df["athlete_display_name"] == tm_full)]
@@ -1300,7 +1303,9 @@ for tm_full in injured_teammates:
         off_g = p_tg[~p_tg["game_id"].isin(tm_games)]
         on_g = p_tg[p_tg["game_id"].isin(tm_games)]
         if len(off_g) >= 3 and len(on_g) >= 3:
-            w = min(1.0, len(off_g) / 14.0) * usg_weight
+            recent_off_cnt = int((off_g["GAME_DT"] >= recent_dt_cutoff).sum())
+            recency_scale = 0.45 + 0.55 * (recent_off_cnt / max(len(off_g), 1))
+            w = min(1.0, len(off_g) / 14.0) * usg_weight * recency_scale
             m_delta = (off_g["MIN_NUM"].mean() - on_g["MIN_NUM"].mean()) * w
             u_delta = (off_g["USG_PCT"].mean() - on_g["USG_PCT"].mean()) * w
             pts_pm_delta = ((off_g["PTS"] / off_g["MIN_NUM"]).mean() - (on_g["PTS"] / on_g["MIN_NUM"]).mean()) * 36.0 * w
@@ -1309,7 +1314,7 @@ for tm_full in injured_teammates:
             for s in core_stats:
                 on_s = (on_g[s] / on_g["MIN_NUM"]).mean()
                 off_s = (off_g[s] / off_g["MIN_NUM"]).mean()
-                stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.93, 1.09))
+                stat_on_off[s] *= float(np.clip(1.0 + ((off_s / max(on_s, 0.01)) - 1.0) * w, 0.94, 1.09))
             on_off_notes.append(f"{tm_full} OUT ({len(off_g)} GP)")
             impact_breakdown_rows.append({
                 "Absent Teammate": tm_full,
@@ -1332,6 +1337,9 @@ if combined_min_delta > 2.5:
     for s in core_stats:
         if stat_on_off[s] > 1.0:
             stat_on_off[s] = 1.0 + 0.65 * (stat_on_off[s] - 1.0)
+
+for s in core_stats:
+    stat_on_off[s] = float(np.clip(stat_on_off[s], 0.90, 1.14))
 
 # ==========================================
 # INJURY & MINUTES RESTRICTION DETECTION (OFFICIAL + BREAKING NEWS + POST-RETURN RAMP-UP)
@@ -1551,7 +1559,7 @@ if st.session_state.active_page == "stats":
     if on_off_notes:
         driver_parts.append(", ".join(on_off_notes))
     if is_b2b:
-        driver_parts.append("B2B fatigue (-2.5%)")
+        driver_parts.append(f"B2B fatigue (-{b2b_penalty_pct:.1f}%)")
 
     st.success(
         f"🎲 **Calibrated Monte Carlo Summary ({stat_category} vs {benchmark_value}):** "
