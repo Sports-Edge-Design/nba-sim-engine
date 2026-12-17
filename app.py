@@ -2192,8 +2192,7 @@ elif st.session_state.active_page == "fantasy":
             else f"📡 Live Board Status: 0 active lines returned — Diagnostics: {feed_diag}"
         )
 
-        import re
-        p_key = re.sub(r"\s+", " ", re.sub(r"\s+(jr|sr|ii|iii|iv)$", "", re.sub(r"[.\'\-]", "", selected_fantasy_player.strip().lower()))).strip()
+        p_key = normalize_player_key(selected_fantasy_player)
         player_props = dfs_props_map.get(p_key, {})
 
         if player_props:
