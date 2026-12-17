@@ -780,7 +780,7 @@ def run_player_mc_core(
     injuries_map: dict,
     n_sims: int = 10000,
     seed: int = 42,
-    _engine_v: int = 2,
+    _engine_v: int = 3,  # Bumped to bust old cached results
 ):
     """Runs the calibrated Monte Carlo engine for a single player using live schedule & injuries."""
     player_df = reg_df[reg_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
@@ -793,7 +793,7 @@ def run_player_mc_core(
         return None
 
     game_info = slate[p_team]
-    p_arch = player_df["ARCHETYPE"].iloc[-1]
+    p_arch = str(player_df["ARCHETYPE"].iloc[-1]).upper()
     p_row_matches = ts_df[ts_df["team_abbreviation"] == p_team]
     if p_row_matches.empty:
         return None
@@ -820,7 +820,7 @@ def run_player_mc_core(
             restriction_flag = True
             restriction_min_adj = -5.0
 
-    # Dampened Environment, Pace, B2B & Location Multipliers (prevents triple-counting)
+    # Unified Dampened Environment, Pace, B2B & Location Multipliers
     expected_margin = game_info["spread"]
     expected_total = game_info["total"]
     lg_avg_pace = float(ts_df["PACE"].mean())
@@ -833,7 +833,8 @@ def run_player_mc_core(
 
     team_games_dates = reg_df[reg_df["team_abbreviation"] == p_team]["GAME_DT"].drop_duplicates().sort_values()
     is_b2b = ((game_info["game_date"] - team_games_dates.iloc[-1].normalize()).days == 1) if not team_games_dates.empty else False
-    b2b_mult = 0.985 if is_b2b else 1.0
+    b2b_penalty_pct = 1.5
+    b2b_mult = (1.0 - b2b_penalty_pct / 100.0) if is_b2b else 1.0
 
     loc_str = "HOME" if game_info["home"] else "AWAY"
     loc_mult = 1.0
@@ -845,7 +846,7 @@ def run_player_mc_core(
             raw_loc_mult = float(np.clip(loc_pra_m / max(all_pra_m, 0.05), 0.95, 1.05))
             loc_mult = 1.0 + 0.40 * (raw_loc_mult - 1.0)
 
-    # Automatic Teammate OUT On/Off Adjustments
+    # Automatic Teammate OUT On/Off Adjustments (with recency scaling)
     core_stats = ["PTS", "REB", "AST", "FG3M", "TOV", "BLK", "STL", "FGA", "FG3A"]
     stat_on_off = {s: 1.0 for s in core_stats}
     combined_min_delta = 0.0
@@ -892,7 +893,7 @@ def run_player_mc_core(
     l10_usg = float(player_df["USG_PCT"].tail(10).mean())
     proj_usg = float(np.clip(l10_usg + combined_usg_delta, 8.0, 45.0))
 
-    # Regressed Matchup & Positional DvP Multipliers (bounded to +/- 7% total)
+    # Regressed Matchup & Positional DvP Multipliers (bounded to +/- 7.5% before injury boosts)
     dvp_sub = dvp_df[(dvp_df["OPP_TEAM"] == o_clean) & (dvp_df["ARCHETYPE"] == p_arch)]
     dvp_m = {
         s: (1.0 + 0.55 * (float(dvp_sub[f"{s}_DVP_MULT"].iloc[0]) - 1.0)) if not dvp_sub.empty else 1.0
@@ -915,10 +916,9 @@ def run_player_mc_core(
     for s in core_stats:
         matchup_blend = 0.45 * rk_mults[s] + 0.55 * dvp_m[s]
         raw_mult = (base_context ** ctx_power[s]) * matchup_blend
-        # Keep non-injury matchup/context swings within +/- 7.5% before teammate ON/OFF boosts
         stat_mults[s] = float(np.clip(raw_mult, 0.925, 1.075)) * stat_on_off[s]
 
-  # Monte Carlo Joint Simulation (Mean-Preserving Minutes, Foul-Trouble Tail & Symmetric Winsorization)
+    # Monte Carlo Joint Simulation (Mean-Preserving Minutes, Foul-Trouble Tail & Symmetric Winsorization)
     rng = np.random.default_rng(seed=seed)
     hist_min_sd = float(np.clip(player_df["MIN_NUM"].tail(20).std(), 2.2, 5.2))
     blowout_prob = float(np.clip((abs(expected_margin) - 10.5) * 0.014, 0.01, 0.16))
@@ -928,7 +928,7 @@ def run_player_mc_core(
     if foul_col:
         pf_per_36 = float((player_df[foul_col].tail(20).sum() / max(player_df["MIN_NUM"].tail(20).sum(), 1.0)) * 36.0)
     else:
-        pf_per_36 = 3.2 if p_arch == "Big" else 2.5
+        pf_per_36 = 3.2 if p_arch == "BIG" else 2.5  # Fixed: matches uppercase archetype
     foul_prob = float(np.clip((pf_per_36 - 2.1) * 0.025, 0.02, 0.08))
 
     norm_prob = max(0.50, 1.0 - blowout_prob - ot_prob - foul_prob)
@@ -940,10 +940,8 @@ def run_player_mc_core(
                  rng.normal(proj_min * 0.76, 2.0, n_sims)))),
         6.0, 53.0
     )
-    # Re-center simulated minutes to proj_min so blowout & foul-trouble tails add realistic variance without lowering the mean
     t_mins = np.clip(t_mins_raw + (proj_min - float(t_mins_raw.mean())), 6.0, 53.0)
 
-    # Pace-adjusted variance factor (bounded 0.92-1.08; preserves exact mean while sharpening tail probabilities)
     pace_vol_scale = float(np.clip(lg_avg_pace / max(expected_game_pace, 90.0), 0.92, 1.08))
 
     eb_weight = len(player_df) / (len(player_df) + 10.0)
@@ -978,7 +976,11 @@ def run_player_mc_core(
     u_corr = norm.cdf(rng.multivariate_normal(np.zeros(len(core_stats)), corr_mat, size=n_sims))
 
     sim_stats = {
-        stat: nbinom.ppf(u_corr[:, i], dispersion_r[stat], dispersion_r[stat] / (dispersion_r[stat] + np.maximum(0.02, t_mins * proj_rates[stat])))
+        stat: nbinom.ppf(
+            u_corr[:, i],
+            dispersion_r[stat],
+            dispersion_r[stat] / (dispersion_r[stat] + np.maximum(0.02, t_mins * proj_rates[stat])),
+        )
         for i, stat in enumerate(core_stats)
     }
 
@@ -995,8 +997,12 @@ def run_player_mc_core(
         "FGA": sim_stats["FGA"],
         "3PA": sim_stats["FG3A"],
         "FPTS": (
-            sim_stats["PTS"] * 1.0 + sim_stats["REB"] * 1.2 + sim_stats["AST"] * 1.5
-            + sim_stats["BLK"] * 3.0 + sim_stats["STL"] * 3.0 - sim_stats["TOV"] * 1.0
+            sim_stats["PTS"] * 1.0
+            + sim_stats["REB"] * 1.2
+            + sim_stats["AST"] * 1.5
+            + sim_stats["BLK"] * 3.0
+            + sim_stats["STL"] * 3.0
+            - sim_stats["TOV"] * 1.0
         ),
     }
 
@@ -1017,6 +1023,7 @@ def run_player_mc_core(
         "expected_pace": expected_game_pace,
         "implied_team_pts": implied_team_pts,
         "is_b2b": is_b2b,
+        "b2b_penalty_pct": b2b_penalty_pct,
         "expected_margin": expected_margin,
         "o_row": o_row.to_dict(),
         "dvp_m": dvp_m,
@@ -1102,7 +1109,7 @@ def build_statistical_evidence(sim_res: dict, stat_code: str, line_val: float, d
     )
 
     if sim_res["is_b2b"]:
-        drivers.append("a 2.5% back-to-back fatigue penalty")
+        drivers.append(f"a {sim_res['b2b_penalty_pct']:.1f}% back-to-back fatigue penalty")
     if abs(sim_res["expected_margin"]) >= 9.5:
         drivers.append(f"elevated blowout minutes variance (spread: {sim_res['expected_margin']:+.1f})")
     if sim_res["restriction_flag"]:
