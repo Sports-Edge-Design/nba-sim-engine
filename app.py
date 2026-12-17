@@ -2057,7 +2057,72 @@ elif st.session_state.active_page == "backtest":
         r3.metric("Pushes", f"{pushes_cnt}")
         r4.metric("Overall Record", f"{hits_cnt}-{misses_cnt}-{pushes_cnt}")
         r5.metric("Hit Rate %", f"{overall_acc:.1f}%" if graded_total > 0 else "—", f"{graded_total} Graded")
+        # True Out-of-Sample Live Calibration (Brier Score & Buckets)
+        graded_df = cal_df[res_clean.isin(["1", "1.0", "0", "0.0"])].copy()
+        if not graded_df.empty:
+            graded_df["y_true"] = graded_df["result"].astype(str).str.strip().isin(["1", "1.0"]).astype(float)
+            graded_df["p_pred"] = pd.to_numeric(graded_df["win_prob"], errors="coerce") / 100.0
+            graded_df = graded_df.dropna(subset=["p_pred"])
 
+            if not graded_df.empty:
+                live_brier = float(np.mean((graded_df["p_pred"] - graded_df["y_true"]) ** 2))
+                avg_pred_pct = float(graded_df["p_pred"].mean() * 100.0)
+                avg_act_pct = float(graded_df["y_true"].mean() * 100.0)
+                cal_gap = avg_act_pct - avg_pred_pct
+
+                with st.expander("📈 Live Calibration Diagnostics (Brier Score, Buckets & Splits)", expanded=True):
+                    b1, b2, b3 = st.columns(3)
+                    b1.metric("Live Brier Score", f"{live_brier:.4f}", "Coin flip = 0.2500 (lower is better)")
+                    b2.metric("Avg Predicted Prob", f"{avg_pred_pct:.1f}%")
+                    b3.metric("Actual vs Predicted", f"{avg_act_pct:.1f}%", f"{cal_gap:+.1f}% diff")
+
+                    # Calibration Buckets
+                    bins = [0.0, 0.55, 0.60, 0.65, 0.70, 1.01]
+                    labels = ["<55%", "55–60%", "60–65%", "65–70%", "70%+"]
+                    graded_df["Bucket"] = pd.cut(graded_df["p_pred"], bins=bins, labels=labels, right=False)
+                    bucket_rows = []
+                    for lbl in labels:
+                        sub = graded_df[graded_df["Bucket"] == lbl]
+                        if not sub.empty:
+                            bucket_rows.append({
+                                "Prob Bucket": lbl,
+                                "Picks": len(sub),
+                                "Avg Predicted": f"{sub['p_pred'].mean() * 100:.1f}%",
+                                "Actual Hit Rate": f"{sub['y_true'].mean() * 100:.1f}%",
+                                "Gap": f"{(sub['y_true'].mean() - sub['p_pred'].mean()) * 100:+.1f}%",
+                            })
+                    if bucket_rows:
+                        st.markdown("**Calibration by Probability Bucket**")
+                        render_hud_table(pd.DataFrame(bucket_rows))
+
+                    # Over vs Under & Stat Market Splits
+                    split_col1, split_col2 = st.columns(2)
+                    with split_col1:
+                        st.markdown("**OVER vs UNDER**")
+                        dir_rows = []
+                        for d_val in ["OVER", "UNDER"]:
+                            sub = graded_df[graded_df["pick"].astype(str).str.upper() == d_val]
+                            if not sub.empty:
+                                dir_rows.append({
+                                    "Direction": d_val,
+                                    "Record": f"{int(sub['y_true'].sum())}-{int((1 - sub['y_true']).sum())}",
+                                    "Hit Rate": f"{sub['y_true'].mean() * 100:.1f}%",
+                                    "Brier": f"{np.mean((sub['p_pred'] - sub['y_true']) ** 2):.4f}",
+                                })
+                        if dir_rows:
+                            render_hud_table(pd.DataFrame(dir_rows))
+
+                    with split_col2:
+                        st.markdown("**By Stat Market**")
+                        stat_rows = []
+                        for s_val, sub in graded_df.groupby("stat"):
+                            stat_rows.append({
+                                "Stat": s_val,
+                                "Record": f"{int(sub['y_true'].sum())}-{int((1 - sub['y_true']).sum())}",
+                                "Hit Rate": f"{sub['y_true'].mean() * 100:.1f}%",
+                            })
+                        if stat_rows:
+                            render_hud_table(pd.DataFrame(stat_rows).sort_values("Stat"))
         # Date Filter for Top 15 Picks Snapshot
         avail_dates = sorted(cal_df["date"].dropna().astype(str).unique().tolist(), reverse=True)
         d_col1, d_col2 = st.columns([1.4, 2.6])
