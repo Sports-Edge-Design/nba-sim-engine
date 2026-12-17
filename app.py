@@ -2342,8 +2342,9 @@ elif st.session_state.active_page == "edges":
                     if standard_only and s_code in ("BLK", "STL") and float(line_val) >= 1.5:
                         continue
                     arr = sim_res["sims_by_code"][s_code]
-                    p_over = float(np.mean(arr > line_val) * 100.0)
-                    p_under = float(np.mean(arr < line_val) * 100.0)
+                    non_push_denom = max(float(np.mean(arr != line_val)), 1e-4)
+                    p_over = float((np.mean(arr > line_val) / non_push_denom) * 100.0)
+                    p_under = float((np.mean(arr < line_val) / non_push_denom) * 100.0)
 
                     if p_over >= p_under:
                         direction, win_prob = "OVER", p_over
