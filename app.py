@@ -240,6 +240,16 @@ def load_nba_data():
         - hist["TOV"] * 1.0
     )
     hist["FG2A"] = np.maximum(hist["FGA"] - hist["FG3A"], 0)
+    # Box-score efficiency & profile metrics
+    _ts_denom = (2.0 * (hist["FGA"] + 0.44 * hist["FTA"])).replace(0, np.nan)
+    _tov_denom = (hist["FGA"] + 0.44 * hist["FTA"] + hist["TOV"]).replace(0, np.nan)
+
+    hist["3PAr"] = np.where(hist["FGA"] > 0, hist["FG3A"] / hist["FGA"], 0.0)
+    hist["FTr"] = np.where(hist["FGA"] > 0, hist["FTA"] / hist["FGA"], 0.0)
+    hist["TS_PCT"] = (hist["PTS"] / _ts_denom).fillna(0.0)
+    hist["EFG_PCT"] = np.where(hist["FGA"] > 0, (hist["FGM"] + 0.5 * hist["FG3M"]) / hist["FGA"], 0.0)
+    hist["TOV_PCT"] = (hist["TOV"] / _tov_denom).fillna(0.0)
+    hist["AST_TO"] = np.where(hist["TOV"] > 0, hist["AST"] / hist["TOV"], hist["AST"])
     hist["MIN_NUM"] = pd.to_numeric(hist["minutes"], errors="coerce")
     hist["GAME_DT"] = pd.to_datetime(hist["game_date"])
     hist = hist.sort_values(["athlete_display_name", "GAME_DT"]).reset_index(drop=True)
@@ -768,7 +778,24 @@ def render_nav_bar(team_injuries):
         st.button("🏆 DFS Prop Lines", on_click=go_to_fantasy, use_container_width=True, disabled=(cur == "fantasy"), key=f"{cur}_nav3")
     with b4:
         st.button("⚡ Top Picks", on_click=go_to_edges, use_container_width=True, disabled=(cur == "edges"), key=f"{cur}_nav4")
+def compute_efficiency_adjustments(p_df: pd.DataFrame, recent_n: int = 10):
+    """Returns (pts_ts_mult, pts_var_mult) from season vs recent TS% and 3PAr."""
+    if p_df.empty or len(p_df) < 8 or "TS_PCT" not in p_df.columns or "3PAr" not in p_df.columns:
+        return 1.0, 1.0
 
+    # 1. TS% Mean-Reversion (pulls hot/cold streaks gently back toward season baseline)
+    rec_df = p_df.sort_values("GAME_DT").tail(recent_n)
+    season_ts = float(p_df.loc[p_df["FGA"] >= 2, "TS_PCT"].mean()) if (p_df["FGA"] >= 2).any() else 0.55
+    recent_ts = float(rec_df.loc[rec_df["FGA"] >= 2, "TS_PCT"].mean()) if (rec_df["FGA"] >= 2).any() else season_ts
+
+    ts_diff = recent_ts - season_ts
+    pts_ts_mult = float(np.clip(1.0 - 0.35 * ts_diff, 0.94, 1.06))
+
+    # 2. 3PAr Variance Control (high 3PA shooters are boom/bust; rim scorers are tighter)
+    season_3par = float(p_df["3PAr"].mean())
+    pts_var_mult = float(np.clip(0.92 + 0.28 * season_3par, 0.92, 1.15))
+
+    return pts_ts_mult, pts_var_mult
 @st.cache_data(ttl=600, show_spinner=False)
 def run_player_mc_core(
     player_name: str,
@@ -780,7 +807,7 @@ def run_player_mc_core(
     injuries_map: dict,
     n_sims: int = 10000,
     seed: int = 42,
-    _engine_v: int = 3,  # Bumped to bust old cached results
+    _engine_v: int = 4,  # Bumped to bust old cached results
 ):
     """Runs the calibrated Monte Carlo engine for a single player using live schedule & injuries."""
     player_df = reg_df[reg_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
@@ -917,7 +944,8 @@ def run_player_mc_core(
         matchup_blend = 0.45 * rk_mults[s] + 0.55 * dvp_m[s]
         raw_mult = (base_context ** ctx_power[s]) * matchup_blend
         stat_mults[s] = float(np.clip(raw_mult, 0.925, 1.075)) * stat_on_off[s]
-
+    pts_ts_mult, pts_var_mult = compute_efficiency_adjustments(player_df, recent_n=10)
+    stat_mults["PTS"] *= pts_ts_mult
     # Monte Carlo Joint Simulation (Mean-Preserving Minutes, Foul-Trouble Tail & Symmetric Winsorization)
     rng = np.random.default_rng(seed=seed)
     hist_min_sd = float(np.clip(player_df["MIN_NUM"].tail(20).std(), 2.2, 5.2))
@@ -967,7 +995,7 @@ def run_player_mc_core(
         v36 = max(m36 * 1.20, float(r36.var()))
         base_r = float(np.clip((m36 ** 2) / (v36 - m36), 1.2, 60.0))
         dispersion_r[stat] = float(np.clip(base_r * pace_vol_scale, 1.2, 60.0))
-
+    dispersion_r["PTS"] = float(np.clip(dispersion_r["PTS"] / pts_var_mult, 1.2, 60.0))
     clean_rates = rates_df[player_df["MIN_NUM"] >= 15.0] if len(rates_df[player_df["MIN_NUM"] >= 15.0]) >= 10 else rates_df
     corr_mat = clean_rates[core_stats].corr().fillna(0).to_numpy(copy=True)
     np.fill_diagonal(corr_mat, 1.0)
