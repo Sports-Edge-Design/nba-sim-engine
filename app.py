@@ -779,15 +779,15 @@ def render_nav_bar(team_injuries):
     with b4:
         st.button("⚡ Top Picks", on_click=go_to_edges, use_container_width=True, disabled=(cur == "edges"), key=f"{cur}_nav4")
 def compute_efficiency_adjustments(p_df: pd.DataFrame, recent_n: int = 10):
-    """Returns (pts_ts_mult, pts_var_mult) from season vs recent TS%, 3PAr, and FTr."""
+    """Returns (pts_ts_mult, pts_var_mult, tov_mult, fg3m_efg_mult) from season vs recent efficiency."""
     if p_df.empty or len(p_df) < 8 or "TS_PCT" not in p_df.columns or "3PAr" not in p_df.columns:
-        return 1.0, 1.0
+        return 1.0, 1.0, 1.0, 1.0
 
-    # 1. TS% Mean-Reversion (pulls hot/cold streaks gently back toward season baseline)
     rec_df = p_df.sort_values("GAME_DT").tail(recent_n)
+
+    # 1. TS% Mean-Reversion (pulls hot/cold PTS streaks gently back toward season baseline)
     season_ts = float(p_df.loc[p_df["FGA"] >= 2, "TS_PCT"].mean()) if (p_df["FGA"] >= 2).any() else 0.55
     recent_ts = float(rec_df.loc[rec_df["FGA"] >= 2, "TS_PCT"].mean()) if (rec_df["FGA"] >= 2).any() else season_ts
-
     ts_diff = recent_ts - season_ts
     pts_ts_mult = float(np.clip(1.0 - 0.35 * ts_diff, 0.94, 1.06))
 
@@ -796,7 +796,25 @@ def compute_efficiency_adjustments(p_df: pd.DataFrame, recent_n: int = 10):
     season_ftr = float(p_df["FTr"].mean()) if "FTr" in p_df.columns else 0.25
     pts_var_mult = float(np.clip(0.95 + 0.28 * season_3par - 0.14 * season_ftr, 0.90, 1.15))
 
-    return pts_ts_mult, pts_var_mult
+    # 3. TOV% Mean-Reversion (pulls sloppy or unusually clean streaks toward season baseline)
+    if "TOV_PCT" in p_df.columns:
+        season_tov_pct = float(p_df["TOV_PCT"].mean())
+        recent_tov_pct = float(rec_df["TOV_PCT"].mean())
+        tov_diff = recent_tov_pct - season_tov_pct
+        tov_mult = float(np.clip(1.0 - 0.30 * tov_diff, 0.94, 1.06))
+    else:
+        tov_mult = 1.0
+
+    # 4. eFG% Mean-Reversion for 3PM (captures pure shooting luck without free throws)
+    if "EFG_PCT" in p_df.columns:
+        season_efg = float(p_df.loc[p_df["FGA"] >= 2, "EFG_PCT"].mean()) if (p_df["FGA"] >= 2).any() else 0.50
+        recent_efg = float(rec_df.loc[rec_df["FGA"] >= 2, "EFG_PCT"].mean()) if (rec_df["FGA"] >= 2).any() else season_efg
+        efg_diff = recent_efg - season_efg
+        fg3m_efg_mult = float(np.clip(1.0 - 0.25 * efg_diff, 0.95, 1.05))
+    else:
+        fg3m_efg_mult = 1.0
+
+    return pts_ts_mult, pts_var_mult, tov_mult, fg3m_efg_mult
 @st.cache_data(ttl=600, show_spinner=False)
 def run_player_mc_core(
     player_name: str,
@@ -808,7 +826,7 @@ def run_player_mc_core(
     injuries_map: dict,
     n_sims: int = 10000,
     seed: int = 42,
-    _engine_v: int = 5,  # Bumped to bust old cached results
+    _engine_v: int = 6,  # Bumped to bust old cached results
 ):
     """Runs the calibrated Monte Carlo engine for a single player using live schedule & injuries."""
     player_df = reg_df[reg_df["athlete_display_name"] == player_name].sort_values("GAME_DT").copy()
@@ -945,8 +963,10 @@ def run_player_mc_core(
         matchup_blend = 0.45 * rk_mults[s] + 0.55 * dvp_m[s]
         raw_mult = (base_context ** ctx_power[s]) * matchup_blend
         stat_mults[s] = float(np.clip(raw_mult, 0.925, 1.075)) * stat_on_off[s]
-    pts_ts_mult, pts_var_mult = compute_efficiency_adjustments(player_df, recent_n=10)
+    pts_ts_mult, pts_var_mult, tov_mult, fg3m_efg_mult = compute_efficiency_adjustments(player_df, recent_n=10)
     stat_mults["PTS"] *= pts_ts_mult
+    stat_mults["TOV"] *= tov_mult
+    stat_mults["FG3M"] *= fg3m_efg_mult
     # Monte Carlo Joint Simulation (Mean-Preserving Minutes, Foul-Trouble Tail & Symmetric Winsorization)
     rng = np.random.default_rng(seed=seed)
     hist_min_sd = float(np.clip(player_df["MIN_NUM"].tail(20).std(), 2.2, 5.2))
